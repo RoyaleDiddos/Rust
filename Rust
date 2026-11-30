@@ -1,0 +1,2479 @@
+--[[ Rust — Blade Ball Client Hub v19.0 ]]
+local okMain, errMain = pcall(function()
+	local ServerModule = (function()
+		local Players = game:GetService("Players")
+		local RunService = game:GetService("RunService")
+		local CONFIG = {
+			TesterUserIds = {},
+			AllowAllInStudio = true,
+			AllowPrivateServerOwner = true,
+			AllowGameCreator = true,
+			AllowAllPrivateServerPlayers = false,
+		}
+		local function isTester(player)
+			if CONFIG.AllowAllInStudio and RunService:IsStudio() then return true end
+			if table.find(CONFIG.TesterUserIds, player.UserId) ~= nil then return true end
+			if CONFIG.AllowPrivateServerPlayers and game.PrivateServerId ~= "" then return true end
+			if CONFIG.AllowPrivateServerOwner and game.PrivateServerId ~= "" and game.PrivateServerOwnerId == player.UserId then return true end
+			if CONFIG.AllowGameCreator and game.CreatorType == Enum.CreatorType.User and game.CreatorId == player.UserId then return true end
+			return false
+		end
+		local function checkAccess(localPlayer, targetPlayer)
+			local serverAttr = localPlayer:GetAttribute("OHTester")
+			if serverAttr ~= nil then
+				if targetPlayer == nil or targetPlayer == localPlayer then return serverAttr == true, true end
+				return targetPlayer:GetAttribute("OHTester") == true, true
+			end
+			return true, false
+		end
+		return { CONFIG = CONFIG, isTester = isTester, checkAccess = checkAccess }
+	end)()
+
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local UserInputService = game:GetService("UserInputService")
+	local TweenService = game:GetService("TweenService")
+	local HttpService = game:GetService("HttpService")
+	local Lighting = game:GetService("Lighting")
+	local Stats = game:GetService("Stats")
+	local InsertService = game:GetService("InsertService")
+	local CoreGui = game:GetService("CoreGui")
+	local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
+
+	local LocalPlayer = Players.LocalPlayer
+	while not LocalPlayer do
+		task.wait(0.05)
+		LocalPlayer = Players.LocalPlayer
+	end
+	local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 15)
+	local Camera = workspace.CurrentCamera
+
+	local function getGuiParent()
+		if RunService:IsStudio() and PlayerGui then return PlayerGui end
+		if type(gethui) == "function" then
+			local ok, hui = pcall(gethui)
+			if ok and hui then return hui end
+		end
+		local okCore = pcall(function() return CoreGui.Name end)
+		if okCore and CoreGui then return CoreGui end
+		return PlayerGui
+	end
+
+	local GUI_PARENT = getGuiParent()
+	for _, container in ipairs({ GUI_PARENT, PlayerGui }) do
+		if container then
+			pcall(function()
+				for _, child in ipairs(container:GetChildren()) do
+					if child:IsA("ScreenGui") and (child.Name == "RustUI" or child.Name == "RustKeyGate" or child.Name == "RustBoostOverlay" or string.sub(child.Name, 1, 3) == "oh_") then
+						child:Destroy()
+					end
+				end
+			end)
+		end
+	end
+
+	-- Asset IDs & Bundle IDs
+	local ASSETS = {
+		CrownRLogo = "rbxassetid://128910093221129",
+		IconHome = "rbxassetid://12281133743013006738",
+		IconDetection = "rbxassetid://7407450715373797729",
+		IconClash = "rbxassetid://17461849614056609363",
+		IconAiPlay = "rbxassetid://8348293166059109386",
+		IconSkybox = "rbxassetid://136140397679474",
+		IconBinds = "rbxassetid://136140397679474",
+		IconSettings = "rbxassetid://136140397679474",
+		KorbloxRightLegAssetId = 139607718,
+		HeadlessBundleId = 201,
+		HeadlessHeadAssetId = 15093053680,
+		FieryHornsAssetId = 215718515,
+		FrozenHornsAssetId = 74891470,
+		DominoCrownAssetId = 1031429,
+	}
+
+	local C = {
+		BG = Color3.fromRGB(16, 15, 24),
+		Side = Color3.fromRGB(21, 19, 32),
+		Card = Color3.fromRGB(27, 25, 40),
+		Row = Color3.fromRGB(34, 31, 50),
+		RowHover = Color3.fromRGB(45, 41, 66),
+		Off = Color3.fromRGB(62, 58, 84),
+		Stroke = Color3.fromRGB(92, 82, 126),
+		Accent = Color3.fromRGB(236, 72, 153),
+		AccentDark = Color3.fromRGB(115, 28, 76),
+		NeonPink = Color3.fromRGB(255, 42, 178),
+		Text = Color3.fromRGB(246, 244, 252),
+		Sub = Color3.fromRGB(168, 162, 188),
+		Credit = Color3.fromRGB(128, 126, 142),
+		Red = Color3.fromRGB(239, 68, 68),
+		Amber = Color3.fromRGB(245, 166, 35),
+		Green = Color3.fromRGB(52, 211, 153),
+		Knob = Color3.fromRGB(248, 246, 255),
+	}
+	local F = { Reg = Enum.Font.Gotham, Med = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold }
+	local BLACK = Color3.new(0, 0, 0)
+
+	local function new(class, props, parent)
+		local inst = Instance.new(class)
+		for k, v in pairs(props or {}) do inst[k] = v end
+		if parent then inst.Parent = parent end
+		return inst
+	end
+	local function corner(inst, r) return new("UICorner", { CornerRadius = UDim.new(0, r) }, inst) end
+	local function stroke(inst, color, th, trans) return new("UIStroke", { Color = color, Thickness = th or 1, Transparency = trans or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, inst) end
+
+	local function applyBladeBallArtBackdrop(targetFrame, bgTransparency, intensity)
+		local old = targetFrame:FindFirstChild("RustBladeBallBackdrop")
+		if old then old:Destroy() end
+		local alphaBase = intensity or 1
+		local holder = new("Frame", {
+			Name = "RustBladeBallBackdrop",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = 0,
+			ClipsDescendants = true,
+		}, targetFrame)
+		corner(holder, targetFrame:FindFirstChildOfClass("UICorner") and targetFrame:FindFirstChildOfClass("UICorner").CornerRadius.Offset or 16)
+
+		local skyGradLayer = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = math.clamp(0.68 / alphaBase, 0.35, 0.92), BorderSizePixel = 0, ZIndex = 0 }, holder)
+		new("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(118, 168, 236)),
+				ColorSequenceKeypoint.new(0.45, Color3.fromRGB(168, 126, 214)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(36, 32, 52)),
+			}),
+			Rotation = 135,
+		}, skyGradLayer)
+
+		for i = 1, 4 do
+			new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.55, 0, 0.55 + i * 0.09, 0),
+				Size = UDim2.new(1.5, 0, 0, 1),
+				Rotation = -14,
+				BackgroundColor3 = Color3.fromRGB(220, 224, 242),
+				BackgroundTransparency = 0.86,
+				BorderSizePixel = 0,
+				ZIndex = 0,
+			}, holder)
+		end
+
+		local swordGroup = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.32, 0, 0.54, 0),
+			Size = UDim2.fromOffset(270, 270),
+			Rotation = -38,
+			BackgroundTransparency = 1,
+			ZIndex = 0,
+		}, holder)
+
+		local bladeGlow = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.36, 0),
+			Size = UDim2.fromOffset(44, 155),
+			BackgroundColor3 = Color3.fromRGB(255, 62, 168),
+			BackgroundTransparency = math.clamp(0.76 / alphaBase, 0.4, 0.94),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, swordGroup)
+		corner(bladeGlow, 14)
+
+		local bladeCore = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.36, 0),
+			Size = UDim2.fromOffset(22, 142),
+			BackgroundColor3 = Color3.fromRGB(255, 140, 210),
+			BackgroundTransparency = math.clamp(0.66 / alphaBase, 0.35, 0.92),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, swordGroup)
+		corner(bladeCore, 8)
+		stroke(bladeCore, Color3.fromRGB(255, 210, 240), 1.5, 0.45)
+
+		local crossGuard = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.64, 0),
+			Size = UDim2.fromOffset(82, 14),
+			BackgroundColor3 = Color3.fromRGB(72, 66, 98),
+			BackgroundTransparency = math.clamp(0.55 / alphaBase, 0.3, 0.9),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, swordGroup)
+		corner(crossGuard, 6)
+		stroke(crossGuard, Color3.fromRGB(255, 110, 195), 1, 0.4)
+
+		local hilt = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.76, 0),
+			Size = UDim2.fromOffset(14, 48),
+			BackgroundColor3 = Color3.fromRGB(52, 48, 72),
+			BackgroundTransparency = math.clamp(0.58 / alphaBase, 0.3, 0.9),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, swordGroup)
+		corner(hilt, 5)
+
+		local orbMotionTrail = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.84, 0, 0.84, 0),
+			Size = UDim2.fromOffset(195, 76),
+			Rotation = 38,
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BackgroundTransparency = math.clamp(0.82 / alphaBase, 0.5, 0.95),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, holder)
+		corner(orbMotionTrail, 999)
+
+		local redOrb = new("Frame", {
+			Name = "BladeRedOrb",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.76, 0, 0.74, 0),
+			Size = UDim2.fromOffset(108, 108),
+			BackgroundColor3 = Color3.fromRGB(232, 44, 44),
+			BackgroundTransparency = math.clamp(0.42 / alphaBase, 0.2, 0.85),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, holder)
+		corner(redOrb, 999)
+		local orbStroke = stroke(redOrb, Color3.fromRGB(255, 235, 235), 2.5, math.clamp(0.45 / alphaBase, 0.2, 0.88))
+		new("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 118, 118)),
+				ColorSequenceKeypoint.new(0.55, Color3.fromRGB(224, 36, 36)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(115, 14, 18)),
+			}),
+			Rotation = 135,
+		}, redOrb)
+
+		local orbHighlight = new("Frame", {
+			Position = UDim2.new(0.22, 0, 0.18, 0),
+			Size = UDim2.fromOffset(26, 16),
+			Rotation = -25,
+			BackgroundColor3 = Color3.fromRGB(255, 215, 215),
+			BackgroundTransparency = math.clamp(0.68 / alphaBase, 0.4, 0.92),
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, redOrb)
+		corner(orbHighlight, 999)
+
+		local scrim = new("Frame", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = C.BG,
+			BackgroundTransparency = 0.46,
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, holder)
+
+		targetFrame.BackgroundColor3 = C.BG
+		targetFrame.BackgroundTransparency = bgTransparency or 0
+		return { holder = holder, scrim = scrim, orb = redOrb, stroke = orbStroke, blade = bladeGlow }
+	end
+
+	-- Royal Crown R Emblem using exact Asset ID with 2s full spin & gleam
+	local animatedEmblems = {}
+	local function createRoyalCrownRLogo(parent, sizePx, zIdx)
+		local sz = sizePx or 38
+		local rootBox = new("Frame", {
+			Name = "RustCrownRLogo",
+			Size = UDim2.fromOffset(sz, sz),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+			ZIndex = zIdx or 4,
+		}, parent)
+
+		local spinHolder = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = zIdx or 4,
+		}, rootBox)
+
+		new("ImageLabel", {
+			Name = "CrownRImage",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Image = ASSETS.CrownRLogo,
+			ScaleType = Enum.ScaleType.Fit,
+			ZIndex = zIdx or 4,
+		}, spinHolder)
+
+		local gleam = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(-0.35, 0, 0.5, 0),
+			Size = UDim2.new(0.28, 0, 1.35, 0),
+			Rotation = 24,
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BackgroundTransparency = 0.42,
+			BorderSizePixel = 0,
+			ZIndex = (zIdx or 4) + 1,
+		}, spinHolder)
+		new("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.5, 0.22),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+		}, gleam)
+
+		table.insert(animatedEmblems, { holder = spinHolder, gleam = gleam })
+		return rootBox
+	end
+
+	-- Sidebar icons
+	local SIDEBAR_ICON_MAP = {
+		home = ASSETS.IconHome,
+		detection = ASSETS.IconDetection,
+		clash = ASSETS.IconClash,
+		ai = ASSETS.IconAiPlay,
+		skybox = ASSETS.IconSkybox,
+		binds = ASSETS.IconBinds,
+		settings = ASSETS.IconSettings,
+	}
+	local function createSidebarIcon(parent, kind)
+		local box = new("Frame", {
+			Size = UDim2.fromOffset(18, 18),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+		}, parent)
+
+		new("ImageLabel", {
+			Name = "SidebarIcon_" .. tostring(kind),
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Image = SIDEBAR_ICON_MAP[kind] or ASSETS.IconHome,
+			ScaleType = Enum.ScaleType.Fit,
+		}, box)
+
+		return box
+	end
+
+	-- Key Gate
+	local REQUIRED_KEY = "nrd10"
+	local verified = false
+	local keyGui = new("ScreenGui", { Name = "RustKeyGate", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 200, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, GUI_PARENT)
+	local keyBox = new("Frame", { Size = UDim2.fromOffset(386, 224), Position = UDim2.new(0.5, -193, 0.5, -112), BackgroundColor3 = C.BG, BorderSizePixel = 0, Active = true }, keyGui)
+	corner(keyBox, 16)
+	stroke(keyBox, C.Stroke, 1.2)
+	applyBladeBallArtBackdrop(keyBox, 0, 1)
+
+	createRoyalCrownRLogo(keyBox, 44, 3).Position = UDim2.fromOffset(18, 12)
+	new("TextLabel", { Text = "Rust", Font = F.Bold, TextSize = 21, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(70, 14), Size = UDim2.new(1, -90, 0, 24), ZIndex = 2 }, keyBox)
+	local keyStatus = new("TextLabel", { Text = "Enter access key", Font = F.Reg, TextSize = 12, TextColor3 = C.Sub, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(70, 38), Size = UDim2.new(1, -90, 0, 18), ZIndex = 2 }, keyBox)
+
+	local inputFrame = new("Frame", { Position = UDim2.fromOffset(20, 78), Size = UDim2.new(1, -40, 0, 42), BackgroundColor3 = C.Row, BackgroundTransparency = 0.14, BorderSizePixel = 0, ZIndex = 2 }, keyBox)
+	corner(inputFrame, 10)
+	local inputStroke = stroke(inputFrame, C.Stroke, 1)
+	local keyInput = new("TextBox", { Text = "", PlaceholderText = "Key...", PlaceholderColor3 = C.Sub, Font = F.Bold, TextSize = 14, TextColor3 = C.Text, BackgroundTransparency = 1, ClearTextOnFocus = false, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -24, 1, 0), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, inputFrame)
+	local verifyBtn = new("TextButton", { Text = "Continue", Font = F.Bold, TextSize = 14, TextColor3 = Color3.fromRGB(255, 255, 255), BackgroundColor3 = C.Accent, AutoButtonColor = false, Position = UDim2.fromOffset(20, 140), Size = UDim2.new(0.62, -24, 0, 40), ZIndex = 2 }, keyBox)
+	corner(verifyBtn, 10)
+	local closeKeyBtn = new("TextButton", { Text = "Close", Font = F.Med, TextSize = 13, TextColor3 = C.Text, BackgroundColor3 = C.Row, AutoButtonColor = false, Position = UDim2.new(0.62, 4, 0, 140), Size = UDim2.new(0.38, -24, 0, 40), ZIndex = 2 }, keyBox)
+	corner(closeKeyBtn, 10)
+
+	local kDrag, kStart, kPos = false, nil, nil
+	keyBox.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			kDrag = true kStart = i.Position kPos = keyBox.Position
+		end
+	end)
+	local kMoveConn = UserInputService.InputChanged:Connect(function(i)
+		if kDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - kStart
+			keyBox.Position = UDim2.new(kPos.X.Scale, kPos.X.Offset + d.X, kPos.Y.Scale, kPos.Y.Offset + d.Y)
+		end
+	end)
+	local kEndConn = UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then kDrag = false end
+	end)
+
+	local aborted = false
+	local function checkKey()
+		local entered = string.gsub(keyInput.Text or "", "%s+", "")
+		if entered == REQUIRED_KEY then
+			verified = true
+			inputStroke.Color = C.Green
+			keyStatus.Text = "Verified."
+			keyStatus.TextColor3 = C.Green
+		else
+			inputStroke.Color = C.Red
+			keyStatus.Text = "Invalid key."
+			keyStatus.TextColor3 = C.Red
+			keyInput.Text = ""
+		end
+	end
+	verifyBtn.MouseButton1Click:Connect(checkKey)
+	keyInput.FocusLost:Connect(function(enterPressed) if enterPressed then checkKey() end end)
+	closeKeyBtn.MouseButton1Click:Connect(function() aborted = true end)
+	while not verified and not aborted do task.wait(0.05) end
+	pcall(function() kMoveConn:Disconnect() end)
+	pcall(function() kEndConn:Disconnect() end)
+	pcall(function() keyGui:Destroy() end)
+	if aborted or not verified then return end
+
+	local ACCENTS = {
+		BladePink = Color3.fromRGB(236, 72, 153),
+		SkyCyan = Color3.fromRGB(56, 189, 248),
+		Violet = Color3.fromRGB(139, 92, 246),
+		Emerald = Color3.fromRGB(52, 211, 153),
+		Crimson = Color3.fromRGB(239, 68, 68),
+	}
+	local ACCENT_ORDER = { "BladePink", "SkyCyan", "Violet", "Emerald", "Crimson" }
+	local accentFns = {}
+	local function onAccent(fn) accentFns[#accentFns + 1] = fn end
+	local function applyAccent(name)
+		local col = ACCENTS[name] or ACCENTS.BladePink
+		C.Accent = col
+		C.AccentDark = col:Lerp(BLACK, 0.58)
+		for _, fn in ipairs(accentFns) do pcall(fn) end
+	end
+
+	local conns = {}
+	local function connect(signal, fn)
+		local c = signal:Connect(fn)
+		conns[#conns + 1] = c
+		return c
+	end
+	local warned = {}
+	local function safe(name, fn)
+		return function(...)
+			local ok, err = pcall(fn, ...)
+			if not ok and not warned[name] then
+				warned[name] = true
+				warn("[Rust] " .. name .. ": " .. tostring(err))
+			end
+		end
+	end
+	local function readQuality()
+		local ok, v = pcall(function() return settings().Rendering.QualityLevel.Value end)
+		return (ok and tonumber(v)) or 0
+	end
+
+	local DEFAULTS = {
+		StealthBacGuard = true,
+		HumanizeDelay = true,
+		AutoParryEnabled = false,
+		OnlyWhenTargeted = true,
+		ParryPowerMultiplier = 1.8,
+		ParryMode = "Smart",
+		ParryDistance = 24,
+		ParryTiming = 0.22,
+		ParryCooldown = 0.16,
+		CatchZoneEnabled = false,
+		CatchZoneMode = "Auto",
+		CatchZoneRadius = 24,
+		ClashEnabled = false,
+		ClashStyle = "PowerClash",
+		ClashResponseSpeed = 95,
+		ClashDetectionRange = 42,
+		ClashOnlyTargeted = true,
+		AiPlayEnabled = false,
+		AiAutoSprint = true,
+		AiAutoJump = true,
+		AiAutoParry = true,
+		AiAntiAfkMove = true,
+		CurveAimEnabled = false,
+		CurveStyle = "Straight",
+		CurveStrength = 35,
+		SkinHeadless = false,
+		SkinKorblox = false,
+		SkinFieryHorns = false,
+		SkinFrozenHorns = false,
+		SkinDominoCrown = false,
+		CopiedUsername = "",
+		RainbowTrail = false,
+		TrailMode = "Rainbow",
+		TrailSpeed = 10,
+		StabEnabled = false,
+		StabStrength = 50,
+		ShakeTest = false,
+		ShakeAmount = 0.25,
+		CamFov = Camera and Camera.FieldOfView or 70,
+		Quality = readQuality(),
+		Shadows = Lighting.GlobalShadows,
+		Accent = "BladePink",
+		UIScale = 100,
+		UIOpacity = 100,
+		Notifications = true,
+		UIKey = "RightShift",
+		KeyAutoParry = "V",
+		KeyClash = "Z",
+		KeyCatchZone = "X",
+		KeyAiPlay = "B",
+		KeyCurveAim = "N",
+		KeyTrail = "T",
+		KeyStab = "G",
+		KeyShake = "H",
+		KeyFpsBoost = "M",
+		KeyDisableAll = "Delete",
+		ActiveSkybox = "Original",
+	}
+	local S = {}
+	for k, v in pairs(DEFAULTS) do S[k] = v end
+
+	local GATED = { AutoParryEnabled = true, CatchZoneEnabled = true, ClashEnabled = true, AiPlayEnabled = true, CurveAimEnabled = true, RainbowTrail = true, StabEnabled = true, ShakeTest = true }
+	local LOGNAMES = {
+		StealthBacGuard = "Stealth BAC Guard",
+		HumanizeDelay = "Humanized Input",
+		AutoParryEnabled = "Auto Parry",
+		OnlyWhenTargeted = "Target-Only Filter",
+		CatchZoneEnabled = "Catch Zone Parry",
+		ClashEnabled = "Clash Mode",
+		AiPlayEnabled = "AI Play",
+		CurveAimEnabled = "Curve Aim",
+		SkinHeadless = "Headless",
+		SkinKorblox = "Korblox Right Leg",
+		SkinFieryHorns = "Fiery Horns",
+		SkinFrozenHorns = "Frozen Horns",
+		SkinDominoCrown = "Domino Crown",
+		RainbowTrail = "Rainbow Trail",
+		StabEnabled = "Camera Stabilizer",
+		ShakeTest = "Shake test",
+	}
+
+	local function hasServerAttribute() return LocalPlayer:GetAttribute("OHTester") ~= nil end
+	local function hasAccess() local allowed = ServerModule.checkAccess(LocalPlayer, nil) return allowed end
+
+	local gui = new("ScreenGui", { Name = "RustUI", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 100, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, GUI_PARENT)
+	local tooltipLabel = new("TextLabel", { Name = "HoverTooltip", Text = "", Font = F.Med, TextSize = 12, TextColor3 = C.Text, BackgroundColor3 = C.Card, BorderSizePixel = 0, Visible = false, ZIndex = 260, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.fromOffset(275, 54) }, gui)
+	corner(tooltipLabel, 8)
+	stroke(tooltipLabel, C.Accent, 1.1)
+	new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, tooltipLabel)
+
+	local activeTooltipTarget = nil
+	local function attachTooltip(inst, text)
+		inst.MouseEnter:Connect(function() activeTooltipTarget = inst tooltipLabel.Text = text tooltipLabel.Visible = true end)
+		inst.MouseLeave:Connect(function() if activeTooltipTarget == inst then activeTooltipTarget = nil tooltipLabel.Visible = false end end)
+	end
+
+	local function notify(text, force)
+		if not (force or S.Notifications) then return end
+		local t = new("TextLabel", { Text = text, Font = F.Med, TextSize = 13, TextColor3 = C.Text, BackgroundColor3 = C.Card, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 16), Size = UDim2.fromOffset(math.clamp(#text * 8 + 40, 260, 480), 34), ZIndex = 50 }, gui)
+		corner(t, 9)
+		local st = stroke(t, C.Accent, 1)
+		task.delay(2.4, function()
+			if t and t.Parent then
+				TweenService:Create(t, TweenInfo.new(0.25), { BackgroundTransparency = 1, TextTransparency = 1 }):Play()
+				TweenService:Create(st, TweenInfo.new(0.25), { Transparency = 1 }):Play()
+				task.wait(0.28)
+				if t then t:Destroy() end
+			end
+		end)
+	end
+
+	local logLines, logSetter, logT0 = {}, nil, os.clock()
+	local function pushLog(text)
+		local secs = math.floor(os.clock() - logT0)
+		table.insert(logLines, 1, string.format("%02d:%02d   %s", math.floor(secs / 60), secs % 60, text))
+		while #logLines > 8 do table.remove(logLines) end
+		if logSetter then logSetter(table.concat(logLines, "\n")) end
+	end
+
+	local bindings, hooks = {}, {}
+	local function bind(key, fn) bindings[key] = bindings[key] or {} table.insert(bindings[key], fn) end
+	local function setSetting(key, value)
+		local old = S[key]
+		S[key] = value
+		local list = bindings[key]
+		if list then for _, fn in ipairs(list) do pcall(fn, value) end end
+		local h = hooks[key]
+		if h then pcall(h, value) end
+		local nm = LOGNAMES[key]
+		if nm and old ~= value then pushLog(nm .. (value and " enabled" or " disabled")) end
+	end
+	local function requestSet(key, value)
+		if value and GATED[key] and not hasAccess() then notify("Access restricted", true) return end
+		setSetting(key, value)
+	end
+
+	local function getLocalRoot()
+		local char = LocalPlayer.Character
+		if not char then return nil, nil, nil end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
+		if not hum or not root or hum.Health <= 0 then return nil, nil, nil end
+		return root, hum, char
+	end
+
+	local function getPing()
+		local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+		if ok and type(v) == "number" and v > 0 then return v end
+		local okStr, s = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValueString() end)
+		if okStr and type(s) == "string" then
+			local num = tonumber(string.match(s, "[%d%.]+"))
+			if num and num > 0 then return num end
+		end
+		return nil
+	end
+
+	local function autoTuneParrySettings()
+		if not hasAccess() then notify("Access restricted", true) return end
+		local pingVal = getPing() or 65
+		local fpsEst = 60
+		local tStart, fCount = os.clock(), 0
+		local cFrame = RunService.RenderStepped:Connect(function() fCount += 1 end)
+		task.wait(0.18)
+		pcall(function() cFrame:Disconnect() end)
+		local dtElapsed = math.max(os.clock() - tStart, 0.05)
+		fpsEst = math.clamp(math.floor((fCount / dtElapsed) + 0.5), 15, 360)
+		local pingSec = math.clamp(pingVal / 1000, 0.02, 0.35)
+		local frameComp = (fpsEst < 60) and 0.04 or 0.01
+		local tunedTiming = math.clamp(0.16 + (pingSec * 0.72) + frameComp, 0.10, 0.50)
+		local tunedDist = math.clamp(math.floor(22 + (pingVal * 0.06) + 0.5), 16, 48)
+		local tunedCd = math.clamp((pingSec * 0.55) + 0.10, 0.14, 0.36)
+		local tunedPower = (pingVal > 140) and 2.2 or 1.8
+		setSetting("OnlyWhenTargeted", true)
+		setSetting("ParryMode", "Smart")
+		setSetting("ParryPowerMultiplier", tunedPower)
+		setSetting("ParryTiming", math.floor(tunedTiming * 100 + 0.5) / 100)
+		setSetting("ParryDistance", tunedDist)
+		setSetting("ParryCooldown", math.floor(tunedCd * 50 + 0.5) / 50)
+		if not S.AutoParryEnabled then setSetting("AutoParryEnabled", true) end
+		local msg = string.format("Auto-Tuned: %.2fs | %d st | %.1fx (Ping %dms)", S.ParryTiming, S.ParryDistance, S.ParryPowerMultiplier, math.floor(pingVal + 0.5))
+		pushLog(msg)
+		notify(msg, true)
+	end
+
+	-- Smart Anti-Block Cosmetics & Avatar Cloner (No ApplyDescription reliance, persistent against server resets)
+	local origPartState = {}
+	local origScaleState = {}
+	local insertedItemsFolder = nil
+	local activeClonedUser = nil
+	local skinApplyNonce = 0
+	local lastSkinGuardClock = 0
+
+	local function clearInsertedAssets()
+		if insertedItemsFolder and insertedItemsFolder.Parent then
+			pcall(function() insertedItemsFolder:Destroy() end)
+		end
+		insertedItemsFolder = nil
+	end
+
+	local function restoreCharacterCosmetics(char)
+		if not char then return end
+		for part, st in pairs(origPartState) do
+			if part and part.Parent then
+				pcall(function()
+					part.Transparency = st.Transparency
+					if st.Size then part.Size = st.Size end
+					if st.Color then part.Color = st.Color end
+					if st.Material then part.Material = st.Material end
+				end)
+			end
+		end
+		for valObj, oldVal in pairs(origScaleState) do
+			if valObj and valObj.Parent then
+				pcall(function() valObj.Value = oldVal end)
+			end
+		end
+		for _, desc in ipairs(char:GetDescendants()) do
+			if (desc:IsA("Decal") or desc:IsA("Texture")) and desc:GetAttribute("RustHiddenFace") then
+				pcall(function() desc.Transparency = 0 end)
+				desc:SetAttribute("RustHiddenFace", nil)
+			elseif desc:IsA("BasePart") and desc:GetAttribute("RustHiddenAcc") then
+				pcall(function() desc.Transparency = 0 end)
+				desc:SetAttribute("RustHiddenAcc", nil)
+			end
+		end
+	end
+
+	local function tryLoadAsset(assetId)
+		local ok, loaded = pcall(function()
+			return InsertService:LoadLocalAsset(assetId)
+		end)
+		if ok and loaded then
+			return loaded
+		end
+		return nil
+	end
+
+	local function attachAccessoryOrPart(char, hum, item, headPart, yOffset)
+		if not item or not char then return false end
+		if item:IsA("Accessory") then
+			if hum then
+				local okAdd = pcall(function() hum:AddAccessory(item) end)
+				if okAdd then return true end
+			end
+		elseif item:IsA("Model") then
+			local acc = item:FindFirstChildWhichIsA("Accessory", true)
+			if acc and hum then
+				acc.Parent = nil
+				if pcall(function() hum:AddAccessory(acc) end) then
+					item:Destroy()
+					return true
+				end
+			end
+			if headPart then
+				for _, p in ipairs(item:GetDescendants()) do
+					if p:IsA("BasePart") then
+						p.CanCollide = false
+						p.Anchored = false
+						p.Massless = true
+						p.CFrame = headPart.CFrame * CFrame.new(0, yOffset or 0.8, 0)
+						local w = Instance.new("WeldConstraint")
+						w.Part0 = headPart
+						w.Part1 = p
+						w.Parent = p
+					end
+				end
+				item.Parent = insertedItemsFolder
+				return true
+			end
+		elseif item:IsA("BasePart") and headPart then
+			item.CanCollide = false
+			item.Anchored = false
+			item.Massless = true
+			item.CFrame = headPart.CFrame * CFrame.new(0, yOffset or 0.8, 0)
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = headPart
+			w.Part1 = item
+			w.Parent = item
+			item.Parent = insertedItemsFolder
+			return true
+		end
+		pcall(function() item:Destroy() end)
+		return false
+	end
+
+	local function applyKorbloxSmart(char, hum)
+		local rLeg = char:FindFirstChild("Right Leg") or char:FindFirstChild("RightLowerLeg")
+		local rUpper = char:FindFirstChild("RightUpperLeg")
+		local rFoot = char:FindFirstChild("RightFoot")
+		local primaryLeg = rLeg or rUpper
+
+		for _, part in ipairs({ rLeg, rUpper, rFoot }) do
+			if part and part:IsA("BasePart") then
+				origPartState[part] = origPartState[part] or {
+					Transparency = part.Transparency,
+					Size = part.Size,
+					Color = part.Color,
+					Material = part.Material,
+				}
+				pcall(function() part.Transparency = 1 end)
+			end
+		end
+
+		local loaded = tryLoadAsset(ASSETS.KorbloxRightLegAssetId)
+		local usedAsset = false
+		if loaded and primaryLeg then
+			if loaded:IsA("CharacterMesh") then
+				loaded.Parent = char
+				pcall(function() primaryLeg.Transparency = 0.25 end)
+				usedAsset = true
+			else
+				local bp = loaded:IsA("BasePart") and loaded or loaded:FindFirstChildWhichIsA("BasePart", true)
+				if bp then
+					bp.Parent = nil
+					bp.CanCollide = false
+					bp.Anchored = false
+					bp.Massless = true
+					bp.CFrame = primaryLeg.CFrame
+					local weld = Instance.new("WeldConstraint")
+					weld.Part0 = primaryLeg
+					weld.Part1 = bp
+					weld.Parent = bp
+					bp.Parent = insertedItemsFolder
+					usedAsset = true
+				else
+					pcall(function() loaded:Destroy() end)
+				end
+			end
+		end
+
+		if not usedAsset and primaryLeg then
+			local peg = Instance.new("Part")
+			peg.Name = "oh_korblox_leg_rig"
+			peg.Size = Vector3.new(0.42, math.max(primaryLeg.Size.Y * 0.92, 1.3), 0.42)
+			peg.Color = Color3.fromRGB(20, 24, 34)
+			peg.Material = Enum.Material.SmoothPlastic
+			peg.CanCollide = false
+			peg.Anchored = false
+			peg.Massless = true
+			peg.CFrame = primaryLeg.CFrame
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = primaryLeg
+			w.Part1 = peg
+			w.Parent = peg
+			peg.Parent = insertedItemsFolder
+		end
+
+		if hum then
+			for _, sv in ipairs(hum:GetChildren()) do
+				if sv:IsA("NumberValue") and string.find(string.lower(sv.Name), "leg") and string.find(string.lower(sv.Name), "right") then
+					origScaleState[sv] = origScaleState[sv] or sv.Value
+					pcall(function() sv.Value = 0.6 end)
+				end
+			end
+		end
+	end
+
+	local function applyHeadlessSmart(char)
+		local head = char:FindFirstChild("Head")
+		if head and head:IsA("BasePart") then
+			origPartState[head] = origPartState[head] or {
+				Transparency = head.Transparency,
+				Size = head.Size,
+				Color = head.Color,
+				Material = head.Material,
+			}
+			pcall(function() head.Transparency = 1 end)
+			for _, desc in ipairs(head:GetDescendants()) do
+				if desc:IsA("Decal") or desc:IsA("Texture") then
+					desc:SetAttribute("RustHiddenFace", true)
+					pcall(function() desc.Transparency = 1 end)
+				end
+			end
+		end
+		for _, child in ipairs(char:GetChildren()) do
+			if child:IsA("Accessory") then
+				local handle = child:FindFirstChild("Handle")
+				if handle and handle:IsA("BasePart") and (child.AccessoryType == Enum.AccessoryType.Face or child.AccessoryType == Enum.AccessoryType.Hair) then
+					handle:SetAttribute("RustHiddenAcc", true)
+					pcall(function() handle.Transparency = 1 end)
+				end
+			end
+		end
+	end
+
+	local function applyClonedAppearanceToChar(char, hum, cloneProfile)
+		if not cloneProfile or not char then return end
+		if cloneProfile.BodyColors then
+			for partName, col in pairs(cloneProfile.BodyColors) do
+				local part = char:FindFirstChild(partName)
+				if part and part:IsA("BasePart") then
+					origPartState[part] = origPartState[part] or {
+						Transparency = part.Transparency,
+						Size = part.Size,
+						Color = part.Color,
+						Material = part.Material,
+					}
+					pcall(function() part.Color = col end)
+				end
+			end
+		end
+		if hum and cloneProfile.Scales then
+			for scaleName, val in pairs(cloneProfile.Scales) do
+				local sv = hum:FindFirstChild(scaleName)
+				if sv and sv:IsA("NumberValue") then
+					origScaleState[sv] = origScaleState[sv] or sv.Value
+					pcall(function() sv.Value = val end)
+				end
+			end
+		end
+	end
+
+	local function applySelectedSkins(forceRebuild)
+		skinApplyNonce += 1
+		local myNonce = skinApplyNonce
+		local char = LocalPlayer.Character
+		if not char then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local head = char:FindFirstChild("Head")
+
+		local anyItemActive = S.SkinHeadless or S.SkinKorblox or S.SkinFieryHorns or S.SkinFrozenHorns or S.SkinDominoCrown
+		if not anyItemActive and not activeClonedUser then
+			clearInsertedAssets()
+			restoreCharacterCosmetics(char)
+			return
+		end
+
+		if forceRebuild or not insertedItemsFolder or insertedItemsFolder.Parent ~= char then
+			clearInsertedAssets()
+			restoreCharacterCosmetics(char)
+			local folder = Instance.new("Folder")
+			folder.Name = "oh_skins_container"
+			folder.Parent = char
+			insertedItemsFolder = folder
+
+			task.spawn(function()
+				if skinApplyNonce ~= myNonce then return end
+				if S.SkinKorblox then
+					applyKorbloxSmart(char, hum)
+				end
+				if skinApplyNonce ~= myNonce then return end
+				if S.SkinHeadless then
+					applyHeadlessSmart(char)
+				end
+				if skinApplyNonce ~= myNonce then return end
+				if S.SkinFieryHorns then
+					local item = tryLoadAsset(ASSETS.FieryHornsAssetId)
+					if skinApplyNonce == myNonce then
+						attachAccessoryOrPart(char, hum, item, head, 0.85)
+					elseif item then
+						pcall(function() item:Destroy() end)
+					end
+				end
+				if skinApplyNonce ~= myNonce then return end
+				if S.SkinFrozenHorns then
+					local item = tryLoadAsset(ASSETS.FrozenHornsAssetId)
+					if skinApplyNonce == myNonce then
+						attachAccessoryOrPart(char, hum, item, head, 0.85)
+					elseif item then
+						pcall(function() item:Destroy() end)
+					end
+				end
+				if skinApplyNonce ~= myNonce then return end
+				if S.SkinDominoCrown then
+					local item = tryLoadAsset(ASSETS.DominoCrownAssetId)
+					if skinApplyNonce == myNonce then
+						attachAccessoryOrPart(char, hum, item, head, 1.05)
+					elseif item then
+						pcall(function() item:Destroy() end)
+					end
+				end
+				if skinApplyNonce == myNonce and activeClonedUser then
+					applyClonedAppearanceToChar(char, hum, activeClonedUser)
+				end
+			end)
+		else
+			if S.SkinKorblox then applyKorbloxSmart(char, hum) end
+			if S.SkinHeadless then applyHeadlessSmart(char) end
+			if activeClonedUser then applyClonedAppearanceToChar(char, hum, activeClonedUser) end
+		end
+	end
+
+	local function buildCloneProfileFromUsername(username)
+		local okId, userId = pcall(function() return Players:GetUserIdFromNameAsync(username) end)
+		if not okId or not userId then return nil, "User not found" end
+
+		local profile = { Username = username, UserId = userId, BodyColors = {}, Scales = {} }
+		local targetPlr = Players:GetPlayerByUserId(userId)
+		local targetChar = targetPlr and targetPlr.Character
+		if targetChar then
+			for _, part in ipairs(targetChar:GetChildren()) do
+				if part:IsA("BasePart") then
+					profile.BodyColors[part.Name] = part.Color
+				end
+			end
+			local tHum = targetChar:FindFirstChildOfClass("Humanoid")
+			if tHum then
+				for _, sv in ipairs(tHum:GetChildren()) do
+					if sv:IsA("NumberValue") then
+						profile.Scales[sv.Name] = sv.Value
+					end
+				end
+			end
+		end
+
+		local okDesc, desc = pcall(function() return Players:GetHumanoidDescriptionFromUserIdAsync(userId) end)
+		if okDesc and desc then
+			pcall(function()
+				profile.BodyColors["Head"] = profile.BodyColors["Head"] or desc.HeadColor
+				profile.BodyColors["Torso"] = profile.BodyColors["Torso"] or desc.TorsoColor
+				profile.BodyColors["UpperTorso"] = profile.BodyColors["UpperTorso"] or desc.TorsoColor
+				profile.BodyColors["LowerTorso"] = profile.BodyColors["LowerTorso"] or desc.TorsoColor
+				profile.BodyColors["Left Leg"] = profile.BodyColors["Left Leg"] or desc.LeftLegColor
+				profile.BodyColors["LeftLowerLeg"] = profile.BodyColors["LeftLowerLeg"] or desc.LeftLegColor
+				profile.BodyColors["LeftFoot"] = profile.BodyColors["LeftFoot"] or desc.LeftLegColor
+				profile.BodyColors["Right Leg"] = profile.BodyColors["Right Leg"] or desc.RightLegColor
+				profile.BodyColors["RightLowerLeg"] = profile.BodyColors["RightLowerLeg"] or desc.RightLegColor
+				profile.BodyColors["RightFoot"] = profile.BodyColors["RightFoot"] or desc.RightLegColor
+				profile.BodyColors["Left Arm"] = profile.BodyColors["Left Arm"] or desc.LeftArmColor
+				profile.BodyColors["LeftLowerArm"] = profile.BodyColors["LeftLowerArm"] or desc.LeftArmColor
+				profile.BodyColors["Right Arm"] = profile.BodyColors["Right Arm"] or desc.RightArmColor
+				profile.BodyColors["RightLowerArm"] = profile.BodyColors["RightLowerArm"] or desc.RightArmColor
+				profile.Scales.BodyHeightScale = desc.HeightScale
+				profile.Scales.BodyWidthScale = desc.WidthScale
+				profile.Scales.BodyDepthScale = desc.DepthScale
+				profile.Scales.HeadScale = desc.HeadScale
+			end)
+		end
+
+		return profile, nil
+	end
+
+	local function applySkinByUsernameSmart(rawUsername)
+		local cleaned = string.gsub(tostring(rawUsername or ""), "^%s*(.-)%s*$", "%1")
+		if cleaned == "" then
+			notify("Enter a username first", true)
+			return
+		end
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not char or not hum then
+			notify("Character not ready", true)
+			return
+		end
+
+		pushLog("Cloning skin from @" .. cleaned)
+		local profile, errMsg = buildCloneProfileFromUsername(cleaned)
+		if not profile then
+			notify(errMsg or "Username not found", true)
+			pushLog("Clone failed: " .. cleaned)
+			return
+		end
+
+		activeClonedUser = profile
+		S.CopiedUsername = cleaned
+		applyClonedAppearanceToChar(char, hum, profile)
+		pushLog("Cloned & locked @" .. cleaned)
+		notify("Skin applied for @" .. cleaned, true)
+	end
+
+	hooks.SkinHeadless = function() applySelectedSkins(true) end
+	hooks.SkinKorblox = function() applySelectedSkins(true) end
+	hooks.SkinFieryHorns = function() applySelectedSkins(true) end
+	hooks.SkinFrozenHorns = function() applySelectedSkins(true) end
+	hooks.SkinDominoCrown = function() applySelectedSkins(true) end
+
+	local CONFIG_FILE = "Rust_BladeBall_v19_Config.json"
+	local savedMemoryConfig = nil
+	local function saveConfig()
+		local payload = {}
+		for k in pairs(DEFAULTS) do payload[k] = S[k] end
+		local okJson, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
+		if not okJson then notify("Failed to encode settings", true) return end
+		savedMemoryConfig = encoded
+		local wroteDisk = false
+		if type(writefile) == "function" then wroteDisk = pcall(writefile, CONFIG_FILE, encoded) end
+		pushLog(wroteDisk and "Config saved to file" or "Config saved to session")
+		notify(wroteDisk and "Settings saved to file!" or "Settings saved!", true)
+	end
+	local function loadConfig()
+		local raw = nil
+		if type(readfile) == "function" and (type(isfile) ~= "function" or isfile(CONFIG_FILE)) then
+			local okRead, data = pcall(readfile, CONFIG_FILE)
+			if okRead and type(data) == "string" and #data > 2 then raw = data end
+		end
+		if not raw then raw = savedMemoryConfig end
+		if not raw then notify("No saved settings found", true) return end
+		local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+		if not okDec or type(decoded) ~= "table" then notify("Saved settings corrupted", true) return end
+		for k, defVal in pairs(DEFAULTS) do
+			if decoded[k] ~= nil and type(decoded[k]) == type(defVal) then
+				if GATED[k] then requestSet(k, decoded[k]) else setSetting(k, decoded[k]) end
+			end
+		end
+		pushLog("Config loaded")
+		notify("Settings loaded!", true)
+	end
+
+	local fpsBoostRunning = false
+	local function runFpsDelayBoost(winRef)
+		if fpsBoostRunning then return end
+		fpsBoostRunning = true
+		local prevWinVis = winRef and winRef.Visible or true
+		if winRef then winRef.Visible = false end
+		local overlay = new("ScreenGui", { Name = "RustBoostOverlay", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 300, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, GUI_PARENT)
+		local bg = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0, BorderSizePixel = 0 }, overlay)
+		local titleLbl = new("TextLabel", { Text = "FPS & DELAY OPTIMIZER", Font = F.Bold, TextSize = 24, TextColor3 = C.Text, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.36, 0), Size = UDim2.new(0.8, 0, 0, 36) }, bg)
+		local stageLbl = new("TextLabel", { Text = "Compressing...", Font = F.Bold, TextSize = 18, TextColor3 = C.Accent, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 0), Size = UDim2.new(0.8, 0, 0, 28) }, bg)
+		local barBg = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.53, 0), Size = UDim2.fromOffset(340, 10), BackgroundColor3 = Color3.fromRGB(28, 30, 38), BorderSizePixel = 0 }, bg)
+		corner(barBg, 5)
+		local barFill = new("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.Accent, BorderSizePixel = 0 }, barBg)
+		corner(barFill, 5)
+		local resultLbl = new("TextLabel", { Text = "", Font = F.Bold, TextSize = 20, TextColor3 = C.Text, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.63, 0), Size = UDim2.new(0.85, 0, 0, 34) }, bg)
+
+		local function applyRealOptimizations()
+			pcall(function() Lighting.GlobalShadows = false end)
+			pcall(function() Lighting.Brightness = 1.5 end)
+			pcall(function() Lighting.EnvironmentSpecularScale = 0 end)
+			pcall(function() Lighting.EnvironmentDiffuseScale = 0 end)
+			for _, v in ipairs(Lighting:GetChildren()) do
+				if v:IsA("BlurEffect") or v:IsA("SunRaysEffect") or v:IsA("DepthOfFieldEffect") then
+					pcall(function() v.Enabled = false end)
+				end
+			end
+			pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+			local descendants = workspace:GetDescendants()
+			for i, obj in ipairs(descendants) do
+				if obj:IsA("BasePart") and not string.find(obj.Name, "^oh_") then
+					pcall(function() obj.Material = Enum.Material.SmoothPlastic obj.Reflectance = 0 obj.CastShadow = false end)
+				elseif obj:IsA("Decal") or obj:IsA("Texture") then
+					pcall(function() obj.Transparency = 1 end)
+				elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+					if obj.Name ~= "oh_trail_fx" then
+						pcall(function() obj.Enabled = false end)
+					end
+				end
+				if i % 650 == 0 then task.wait() end
+			end
+		end
+
+		stageLbl.Text = "Compressing..."
+		TweenService:Create(barFill, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(0.35, 0, 1, 0) }):Play()
+		task.wait(0.9)
+		stageLbl.Text = "Optimizing..."
+		pcall(applyRealOptimizations)
+		TweenService:Create(barFill, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(0.75, 0, 1, 0) }):Play()
+		task.wait(0.9)
+		stageLbl.Text = "Confirming..."
+		TweenService:Create(barFill, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 1, 0) }):Play()
+		task.wait(0.7)
+
+		local measStart, frames = os.clock(), 0
+		local mConn = RunService.RenderStepped:Connect(function() frames += 1 end)
+		task.wait(0.35)
+		pcall(function() mConn:Disconnect() end)
+		local elapsed = math.max(os.clock() - measStart, 0.1)
+		local currentFps = math.clamp(math.floor((frames / elapsed) + 0.5), 15, 360)
+		stageLbl.Text = "Confirmed!"
+		resultLbl.Text = "Your FPS: " .. tostring(currentFps) .. " FPS  |  Delay Reduced"
+		resultLbl.TextColor3 = C.Green
+		pushLog("FPS Boost complete (" .. tostring(currentFps) .. " FPS)")
+		task.wait(0.9)
+		TweenService:Create(bg, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(titleLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+		TweenService:Create(stageLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+		TweenService:Create(resultLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+		TweenService:Create(barBg, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(barFill, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+		task.wait(0.28)
+		pcall(function() overlay:Destroy() end)
+		if winRef then winRef.Visible = prevWinVis end
+		fpsBoostRunning = false
+	end
+
+	-- Persistent Skybox System (Pure Sky replacement without changing map colors)
+	local origSkyBackup = nil
+	do
+		local existingSky = Lighting:FindFirstChildOfClass("Sky")
+		if existingSky then
+			origSkyBackup = {
+				SkyboxBk = existingSky.SkyboxBk, SkyboxDn = existingSky.SkyboxDn, SkyboxFt = existingSky.SkyboxFt,
+				SkyboxLf = existingSky.SkyboxLf, SkyboxRt = existingSky.SkyboxRt, SkyboxUp = existingSky.SkyboxUp,
+				StarCount = existingSky.StarCount, CelestialBodiesShown = existingSky.CelestialBodiesShown,
+				SunAngularSize = existingSky.SunAngularSize, MoonAngularSize = existingSky.MoonAngularSize,
+			}
+		end
+	end
+
+	local SKY_PRESETS = {
+		{
+			name = "Floating Rocks & Clouds",
+			stars = 400, celestial = false,
+			skyIds = { bk = "rbxassetid://2670643994", dn = "rbxassetid://2670643365", ft = "rbxassetid://2670643214", lf = "rbxassetid://2670643070", rt = "rbxassetid://2670644173", up = "rbxassetid://2670644331" },
+		},
+		{
+			name = "Azure Planet Horizon",
+			stars = 2800, celestial = true,
+			skyIds = { bk = "rbxassetid://153695414", dn = "rbxassetid://153695352", ft = "rbxassetid://153695452", lf = "rbxassetid://153695320", rt = "rbxassetid://153695383", up = "rbxassetid://153695471" },
+		},
+		{
+			name = "Midnight Starfield",
+			stars = 5000, celestial = true,
+			skyIds = { bk = "rbxassetid://12064107", dn = "rbxassetid://12064152", ft = "rbxassetid://12064121", lf = "rbxassetid://12063984", rt = "rbxassetid://12064115", up = "rbxassetid://12064131" },
+		},
+		{
+			name = "Golden Sunset Sky",
+			stars = 300, celestial = true,
+			skyIds = { bk = "rbxassetid://458016711", dn = "rbxassetid://458016826", ft = "rbxassetid://458016532", lf = "rbxassetid://458016655", rt = "rbxassetid://458016782", up = "rbxassetid://458016792" },
+		},
+		{
+			name = "Crimson Void Sky",
+			stars = 2400, celestial = true,
+			skyIds = { bk = "rbxassetid://401664839", dn = "rbxassetid://401664862", ft = "rbxassetid://401664960", lf = "rbxassetid://401664881", rt = "rbxassetid://401664901", up = "rbxassetid://401664936" },
+		},
+		{
+			name = "Deep Nebula Sky",
+			stars = 4200, celestial = false,
+			skyIds = { bk = "rbxassetid://12064107", dn = "rbxassetid://458016826", ft = "rbxassetid://12064121", lf = "rbxassetid://153695320", rt = "rbxassetid://153695383", up = "rbxassetid://12064131" },
+		},
+	}
+
+	local SKY_BY_NAME = {}
+	for _, p in ipairs(SKY_PRESETS) do SKY_BY_NAME[p.name] = p end
+
+	local function getOrCreateRustSky()
+		for _, child in ipairs(Lighting:GetChildren()) do
+			if child:IsA("Sky") and child.Name ~= "oh_rust_sky" then
+				pcall(function() child.Parent = nil end)
+			end
+		end
+		local rustSky = Lighting:FindFirstChild("oh_rust_sky")
+		if not (rustSky and rustSky:IsA("Sky")) then
+			rustSky = Instance.new("Sky")
+			rustSky.Name = "oh_rust_sky"
+			rustSky.Parent = Lighting
+		end
+		return rustSky
+	end
+
+	local function syncSkyToCurrentSelection()
+		if S.ActiveSkybox == "Original" then return end
+		local preset = SKY_BY_NAME[S.ActiveSkybox]
+		if not preset then return end
+		pcall(function()
+			local sky = getOrCreateRustSky()
+			if sky.SkyboxBk ~= preset.skyIds.bk then sky.SkyboxBk = preset.skyIds.bk end
+			if sky.SkyboxDn ~= preset.skyIds.dn then sky.SkyboxDn = preset.skyIds.dn end
+			if sky.SkyboxFt ~= preset.skyIds.ft then sky.SkyboxFt = preset.skyIds.ft end
+			if sky.SkyboxLf ~= preset.skyIds.lf then sky.SkyboxLf = preset.skyIds.lf end
+			if sky.SkyboxRt ~= preset.skyIds.rt then sky.SkyboxRt = preset.skyIds.rt end
+			if sky.SkyboxUp ~= preset.skyIds.up then sky.SkyboxUp = preset.skyIds.up end
+			if sky.StarCount ~= (preset.stars or 0) then sky.StarCount = preset.stars or 0 end
+			local wantCel = (preset.celestial ~= false)
+			if sky.CelestialBodiesShown ~= wantCel then sky.CelestialBodiesShown = wantCel end
+		end)
+	end
+
+	local function restoreOriginalSkybox()
+		S.ActiveSkybox = "Original"
+		pcall(function()
+			local custom = Lighting:FindFirstChild("oh_rust_sky")
+			if custom then custom:Destroy() end
+			if origSkyBackup then
+				local sky = Lighting:FindFirstChildOfClass("Sky") or Instance.new("Sky")
+				for k, v in pairs(origSkyBackup) do sky[k] = v end
+				sky.Parent = Lighting
+			end
+		end)
+		pushLog("Skybox restored to Original")
+		notify("Restored original sky", true)
+	end
+
+	local function applySkyboxPreset(preset)
+		if not preset then return end
+		S.ActiveSkybox = preset.name
+		syncSkyToCurrentSelection()
+		pushLog("Skybox: " .. preset.name)
+		notify("Skybox changed to " .. preset.name, true)
+	end
+
+	connect(Lighting.ChildAdded, function(child)
+		if child:IsA("Sky") and child.Name ~= "oh_rust_sky" and S.ActiveSkybox ~= "Original" then
+			task.defer(syncSkyToCurrentSelection)
+		end
+	end)
+
+	-- UI Builder
+	local rebinding = nil
+	hooks.CamFov = function(v) if Camera then Camera.FieldOfView = v end end
+	hooks.Shadows = function(v) Lighting.GlobalShadows = v end
+	hooks.Quality = function(v)
+		local ok = pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel:FromValue(v) end)
+		if not ok then notify("Graphics level is locked by client", true) end
+	end
+	hooks.Accent = applyAccent
+
+	local WIN_W, WIN_H, SIDE_W, HEADER_H = 660, 568, 176, 56
+	local win = new("Frame", { Name = "Window", Size = UDim2.fromOffset(WIN_W, WIN_H), Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2), BackgroundColor3 = C.BG, BorderSizePixel = 0 }, gui)
+	corner(win, 16)
+	local winStroke = stroke(win, C.Stroke, 1.2)
+	local artBackdrop = applyBladeBallArtBackdrop(win, 0, 1.05)
+	local uiScale = new("UIScale", { Scale = 1 }, win)
+	hooks.UIScale = function(v) uiScale.Scale = v / 100 end
+	hooks.UIOpacity = function(v)
+		local alpha = 1 - (v / 100)
+		win.BackgroundTransparency = alpha
+		winStroke.Transparency = alpha
+		artBackdrop.scrim.BackgroundTransparency = math.clamp(0.46 + alpha * 0.5, 0.3, 0.98)
+	end
+
+	local header = new("Frame", { Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundTransparency = 1, Active = true, ZIndex = 3 }, win)
+	createRoyalCrownRLogo(header, 40, 4).Position = UDim2.fromOffset(14, 8)
+	new("TextLabel", { Text = "Rust", Font = F.Bold, TextSize = 20, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(60, 10), Size = UDim2.fromOffset(180, 22) }, header)
+	new("TextLabel", { Text = "Blade Ball • Clash Mode", Font = F.Reg, TextSize = 11, TextColor3 = C.Sub, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(60, 32), Size = UDim2.fromOffset(250, 16) }, header)
+
+	local statusDot = new("Frame", { Position = UDim2.new(1, -158, 0, 24), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = C.Green, BorderSizePixel = 0 }, header)
+	corner(statusDot, 4)
+	local statusText = new("TextLabel", { Text = "Active", Font = F.Med, TextSize = 12, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.new(1, -144, 0, 18), Size = UDim2.fromOffset(72, 20) }, header)
+
+	local minBtn = new("TextButton", { Text = "—", Font = F.Bold, TextSize = 13, TextColor3 = C.Text, BackgroundColor3 = C.Row, AutoButtonColor = false, Position = UDim2.new(1, -68, 0, 14), Size = UDim2.fromOffset(26, 26) }, header)
+	corner(minBtn, 7)
+	stroke(minBtn, C.Stroke, 0.8)
+	local hideBtn = new("TextButton", { Text = "✕", Font = F.Bold, TextSize = 13, TextColor3 = C.Text, BackgroundColor3 = C.Row, AutoButtonColor = false, Position = UDim2.new(1, -36, 0, 14), Size = UDim2.fromOffset(26, 26) }, header)
+	corner(hideBtn, 7)
+	stroke(hideBtn, C.Stroke, 0.8)
+
+	local isMinimized = false
+	minBtn.MouseButton1Click:Connect(function()
+		isMinimized = not isMinimized
+		win.Size = isMinimized and UDim2.fromOffset(WIN_W, HEADER_H) or UDim2.fromOffset(WIN_W, WIN_H)
+		minBtn.Text = isMinimized and "+" or "—"
+	end)
+	hideBtn.MouseButton1Click:Connect(function()
+		win.Visible = false
+		notify("Press " .. S.UIKey .. " to show UI", true)
+	end)
+
+	local sidebar = new("ScrollingFrame", { Position = UDim2.fromOffset(0, HEADER_H), Size = UDim2.fromOffset(SIDE_W, WIN_H - HEADER_H), BackgroundColor3 = C.Side, BackgroundTransparency = 0.28, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 2 }, win)
+	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, sidebar)
+	new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 12) }, sidebar)
+
+	local sideOrder = 0
+	local function nextSideOrder() sideOrder += 1 return sideOrder end
+	local function addSideGroup(title)
+		new("TextLabel", { Text = title, Font = F.Bold, TextSize = 10, TextColor3 = C.Sub, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -6, 0, 18), LayoutOrder = nextSideOrder() }, sidebar)
+	end
+
+	local pagesHolder = new("Frame", { Position = UDim2.fromOffset(SIDE_W, HEADER_H), Size = UDim2.new(1, -SIDE_W, 1, -HEADER_H), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2 }, win)
+	local pages, tabBtns, tabStrokes, orders = {}, {}, {}, {}
+	local activeTab = nil
+	local function ord(page) orders[page] = (orders[page] or 0) + 1 return orders[page] end
+	local function showTab(name)
+		activeTab = name
+		for n, p in pairs(pages) do p.Visible = (n == name) end
+		for n, b in pairs(tabBtns) do
+			local on = (n == name)
+			b.BackgroundTransparency = on and 0.14 or 1
+			b.BackgroundColor3 = on and C.Row or C.Side
+			tabStrokes[n].Transparency = on and 0.2 or 1
+			setSetting("__tab_" .. n, on)
+		end
+	end
+
+	local function newPage(name, iconKind)
+		local b = new("TextButton", { Text = "", Font = F.Med, TextSize = 12, BackgroundColor3 = C.Side, TextColor3 = C.Sub, Size = UDim2.new(1, 0, 0, 34), LayoutOrder = nextSideOrder(), AutoButtonColor = false, BackgroundTransparency = 1 }, sidebar)
+		corner(b, 9)
+		tabStrokes[name] = stroke(b, C.NeonPink, 1)
+		tabStrokes[name].Transparency = 1
+		tabBtns[name] = b
+
+		local ic = createSidebarIcon(b, iconKind or "home")
+		ic.AnchorPoint = Vector2.new(0, 0.5)
+		ic.Position = UDim2.new(0, 9, 0.5, 0)
+
+		local lbl = new("TextLabel", { Text = name, Font = F.Med, TextSize = 12, TextColor3 = C.Sub, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(33, 0), Size = UDim2.new(1, -38, 1, 0) }, b)
+		b.MouseButton1Click:Connect(function() showTab(name) end)
+		b.MouseEnter:Connect(function()
+			if activeTab ~= name then
+				b.BackgroundTransparency = 0.55
+				b.BackgroundColor3 = C.Row
+				lbl.TextColor3 = C.Text
+			end
+		end)
+		b.MouseLeave:Connect(function()
+			if activeTab ~= name then
+				b.BackgroundTransparency = 1
+				lbl.TextColor3 = C.Sub
+			end
+		end)
+		bind("__tab_" .. name, function(on)
+			lbl.TextColor3 = on and C.Text or C.Sub
+		end)
+
+		local p = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.Accent, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false }, pagesHolder)
+		onAccent(function() p.ScrollBarImageColor3 = C.Accent end)
+		new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, p)
+		new("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 16) }, p)
+		pages[name] = p
+		return p
+	end
+
+	local function makeRow(page, h)
+		local row = new("Frame", { Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = C.Card, BackgroundTransparency = 0.16, BorderSizePixel = 0, LayoutOrder = ord(page) }, page)
+		corner(row, 11)
+		stroke(row, C.Stroke, 0.75, 0.55)
+		return row
+	end
+
+	local function addWhiteInfoBadge(row, lbl, infoText, xOffset)
+		if not infoText then return end
+		local infoBadge = new("TextButton", { Text = "?", Font = F.Bold, TextSize = 11, TextColor3 = Color3.fromRGB(14, 15, 18), BackgroundColor3 = Color3.fromRGB(255, 255, 255), AutoButtonColor = false, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 120, 0.5, 0), Size = UDim2.fromOffset(17, 17) }, row)
+		corner(infoBadge, 9)
+		local function syncPos() infoBadge.Position = UDim2.new(0, (xOffset or 22) + lbl.AbsoluteSize.X, 0.5, 0) end
+		lbl:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncPos)
+		task.defer(syncPos)
+		attachTooltip(infoBadge, infoText)
+	end
+
+	local function rowLabel(row, text, widthOffset, infoText, xStart)
+		local hasBadge = (infoText ~= nil)
+		local xPos = xStart or 14
+		local lbl = new("TextLabel", { Text = text, Font = F.Med, TextSize = 13, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, AutomaticSize = hasBadge and Enum.AutomaticSize.X or Enum.AutomaticSize.None, Position = UDim2.fromOffset(xPos, 0), Size = hasBadge and UDim2.new(0, 0, 1, 0) or UDim2.new(1, widthOffset or -(xPos + 66), 1, 0) }, row)
+		if hasBadge then addWhiteInfoBadge(row, lbl, infoText, xPos + 8) end
+		return lbl
+	end
+
+	local function addSection(page, text, infoText)
+		local secRow = new("Frame", { Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = ord(page) }, page)
+		local secLbl = new("TextLabel", { Text = text, Font = F.Bold, TextSize = 11, TextColor3 = C.Sub, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, AutomaticSize = infoText and Enum.AutomaticSize.X or Enum.AutomaticSize.None, Size = infoText and UDim2.new(0, 0, 1, 0) or UDim2.new(1, 0, 1, 0) }, secRow)
+		if infoText then addWhiteInfoBadge(secRow, secLbl, infoText, 8) end
+	end
+
+	local OFF_KNOB = Color3.fromRGB(110, 118, 136)
+	local function addToggle(page, text, key, infoText)
+		local row = makeRow(page, 46)
+		rowLabel(row, text, -76, infoText)
+		local sw = new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(44, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), BackgroundColor3 = C.Row }, row)
+		corner(sw, 12)
+		local swStroke = stroke(sw, C.Off, 1.4)
+		local knob = new("Frame", { Size = UDim2.fromOffset(18, 18), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = OFF_KNOB }, sw)
+		corner(knob, 9)
+		local function visual(v)
+			local ti = TweenInfo.new(0.12)
+			TweenService:Create(knob, ti, { BackgroundColor3 = v and C.Accent or OFF_KNOB, Position = v and UDim2.new(0, 23, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) }):Play()
+			TweenService:Create(swStroke, ti, { Color = v and C.AccentDark or C.Off }):Play()
+		end
+		bind(key, visual)
+		onAccent(function() visual(S[key]) end)
+		visual(S[key])
+		sw.MouseButton1Click:Connect(function() requestSet(key, not S[key]) end)
+	end
+
+	local function addSlider(page, text, key, min, max, step, fmt, infoText)
+		local row = makeRow(page, 66)
+		local lbl = new("TextLabel", { Text = text, Font = F.Med, TextSize = 13, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, AutomaticSize = infoText and Enum.AutomaticSize.X or Enum.AutomaticSize.None, Position = UDim2.fromOffset(14, 12), Size = infoText and UDim2.new(0, 0, 0, 18) or UDim2.new(0.45, -14, 0, 18) }, row)
+		if infoText then
+			local b = new("TextButton", { Text = "?", Font = F.Bold, TextSize = 11, TextColor3 = Color3.fromRGB(14, 15, 18), BackgroundColor3 = Color3.fromRGB(255, 255, 255), AutoButtonColor = false, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 130, 0, 21), Size = UDim2.fromOffset(17, 17) }, row)
+			corner(b, 9)
+			local function sync() b.Position = UDim2.new(0, 22 + lbl.AbsoluteSize.X, 0, 21) end
+			lbl:GetPropertyChangedSignal("AbsoluteSize"):Connect(sync)
+			task.defer(sync)
+			attachTooltip(b, infoText)
+		end
+		local valueLabel = new("TextLabel", { Text = "", Font = F.Reg, TextSize = 12, TextColor3 = C.Sub, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(14, 34), Size = UDim2.new(0.45, -14, 0, 18) }, row)
+		local hit = new("TextButton", { Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Position = UDim2.new(0.45, 8, 0.5, -15), Size = UDim2.new(0.55, -24, 0, 30) }, row)
+		local track = new("Frame", { BackgroundColor3 = C.Off, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.new(1, 0, 0, 12) }, hit)
+		corner(track, 6)
+		local fill = new("Frame", { BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) }, track)
+		corner(fill, 6)
+		local grad = new("UIGradient", { Color = ColorSequence.new(C.Accent:Lerp(BLACK, 0.42), C.Accent) }, fill)
+		onAccent(function() grad.Color = ColorSequence.new(C.Accent:Lerp(BLACK, 0.42), C.Accent) end)
+		local knob = new("Frame", { BackgroundColor3 = C.Knob, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(26, 20), Position = UDim2.new(0, 0, 0.5, 0) }, track)
+		corner(knob, 10)
+		local function visual(v)
+			local a = math.clamp((v - min) / math.max(max - min, 1e-6), 0, 1)
+			fill.Size = UDim2.new(a, 0, 1, 0)
+			knob.Position = UDim2.new(a, 0, 0.5, 0)
+			if type(fmt) == "function" then valueLabel.Text = fmt(v) elseif fmt then valueLabel.Text = string.format(fmt, v) else valueLabel.Text = tostring(v) end
+		end
+		bind(key, visual)
+		visual(S[key])
+		local dragging = false
+		local function update(x)
+			local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+			local v = math.clamp(math.floor((min + a * (max - min)) / step + 0.5) * step, min, max)
+			if v ~= S[key] then setSetting(key, v) end
+		end
+		hit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = true update(i.Position.X) end end)
+		connect(UserInputService.InputChanged, function(i) if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then update(i.Position.X) end end)
+		connect(UserInputService.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end end)
+	end
+
+	local function addSegment(page, text, key, options, customWidth, infoText)
+		local row = makeRow(page, 46)
+		local w = customWidth or 184
+		rowLabel(row, text, -(w + 18), infoText)
+		local holder = new("Frame", { Size = UDim2.fromOffset(w, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), BackgroundColor3 = C.BG, BorderSizePixel = 0 }, row)
+		corner(holder, 13)
+		local btns, n = {}, #options
+		for idx, opt in ipairs(options) do
+			local b = new("TextButton", { Text = opt, Font = F.Med, TextSize = 11, TextColor3 = C.Sub, AutoButtonColor = false, BackgroundColor3 = C.BG, Size = UDim2.new(1 / n, -4, 1, -4), Position = UDim2.new((idx - 1) / n, 2, 0, 2) }, holder)
+			corner(b, 10)
+			b.MouseButton1Click:Connect(function() setSetting(key, opt) end)
+			btns[opt] = b
+		end
+		local function visual(v)
+			for opt, b in pairs(btns) do
+				b.BackgroundColor3 = (opt == v) and C.Accent or C.BG
+				b.TextColor3 = (opt == v) and Color3.fromRGB(255, 255, 255) or C.Sub
+			end
+		end
+		bind(key, visual)
+		onAccent(function() visual(S[key]) end)
+		visual(S[key])
+	end
+
+	local function addKeybind(page, text, key, infoText)
+		local row = makeRow(page, 46)
+		rowLabel(row, text, -136, infoText)
+		local btn = new("TextButton", { Text = S[key], Font = F.Bold, TextSize = 12, TextColor3 = C.Accent, BackgroundColor3 = C.BG, AutoButtonColor = false, Size = UDim2.fromOffset(108, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0) }, row)
+		corner(btn, 13)
+		stroke(btn, C.Stroke, 0.9)
+		onAccent(function() btn.TextColor3 = C.Accent end)
+		bind(key, function(v) btn.Text = (rebinding == key) and "Press key..." or v end)
+		btn.MouseButton1Click:Connect(function() rebinding = key btn.Text = "Press key..." end)
+	end
+
+	local function addButton(page, text, cb, highlightAccent, infoText)
+		local row = makeRow(page, 44)
+		local b = new("TextButton", { Text = text, Font = F.Bold, TextSize = 13, TextColor3 = highlightAccent and Color3.fromRGB(255, 255, 255) or C.Text, BackgroundColor3 = highlightAccent and C.Accent or C.Card, BackgroundTransparency = highlightAccent and 0 or 0.16, AutoButtonColor = false, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, infoText and -40 or 0, 1, 0) }, row)
+		corner(b, 11)
+		new("UIPadding", { PaddingLeft = UDim.new(0, 14) }, b)
+		if highlightAccent then onAccent(function() b.BackgroundColor3 = C.Accent end)
+		else b.MouseEnter:Connect(function() b.BackgroundColor3 = C.RowHover end) b.MouseLeave:Connect(function() b.BackgroundColor3 = C.Card end) end
+		b.MouseButton1Click:Connect(cb)
+		if infoText then
+			local infoBadge = new("TextButton", { Text = "?", Font = F.Bold, TextSize = 11, TextColor3 = Color3.fromRGB(14, 15, 18), BackgroundColor3 = Color3.fromRGB(255, 255, 255), AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(17, 17) }, row)
+			corner(infoBadge, 9)
+			attachTooltip(infoBadge, infoText)
+		end
+		return b
+	end
+
+	local function addChangeSkinByUsernameBox(page)
+		local row = makeRow(page, 92)
+		new("TextLabel", {
+			Text = "Change Skin",
+			Font = F.Bold,
+			TextSize = 13,
+			TextColor3 = C.Text,
+			BackgroundTransparency = 1,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Position = UDim2.fromOffset(14, 8),
+			Size = UDim2.new(1, -28, 0, 20),
+		}, row)
+
+		local barBg = new("Frame", {
+			Position = UDim2.fromOffset(12, 32),
+			Size = UDim2.new(1, -24, 0, 24),
+			BackgroundColor3 = C.BG,
+			BorderSizePixel = 0,
+		}, row)
+		corner(barBg, 7)
+		stroke(barBg, C.Stroke, 0.9)
+
+		local userBox = new("TextBox", {
+			Text = S.CopiedUsername or "",
+			PlaceholderText = "Enter username...",
+			PlaceholderColor3 = C.Sub,
+			Font = F.Med,
+			TextSize = 12,
+			TextColor3 = C.Text,
+			BackgroundTransparency = 1,
+			ClearTextOnFocus = false,
+			Position = UDim2.fromOffset(10, 0),
+			Size = UDim2.new(1, -20, 1, 0),
+			TextXAlignment = Enum.TextXAlignment.Left,
+		}, barBg)
+
+		local confirmBtn = new("TextButton", {
+			Text = "Confirm",
+			Font = F.Bold,
+			TextSize = 12,
+			TextColor3 = Color3.fromRGB(255, 255, 255),
+			BackgroundColor3 = C.Accent,
+			AutoButtonColor = false,
+			Position = UDim2.fromOffset(12, 60),
+			Size = UDim2.new(1, -24, 0, 24),
+		}, row)
+		corner(confirmBtn, 7)
+		onAccent(function() confirmBtn.BackgroundColor3 = C.Accent end)
+
+		confirmBtn.MouseButton1Click:Connect(function()
+			applySkinByUsernameSmart(userBox.Text)
+		end)
+		userBox.FocusLost:Connect(function(enterPressed)
+			if enterPressed then
+				applySkinByUsernameSmart(userBox.Text)
+			end
+		end)
+	end
+
+	local function addDualButtons(page, textA, cbA, textB, cbB)
+		local holder = new("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1, LayoutOrder = ord(page) }, page)
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, holder)
+		local function makeHalf(txt, cb, primary)
+			local b = new("TextButton", { Text = txt, Font = F.Bold, TextSize = 12, TextColor3 = primary and Color3.fromRGB(255, 255, 255) or C.Text, BackgroundColor3 = primary and C.Accent or C.Card, BackgroundTransparency = primary and 0 or 0.16, AutoButtonColor = false, Size = UDim2.new(0.5, -4, 1, 0) }, holder)
+			corner(b, 11)
+			if primary then onAccent(function() b.BackgroundColor3 = C.Accent end)
+			else b.MouseEnter:Connect(function() b.BackgroundColor3 = C.RowHover end) b.MouseLeave:Connect(function() b.BackgroundColor3 = C.Card end) end
+			b.MouseButton1Click:Connect(cb)
+			return b
+		end
+		makeHalf(textA, cbA, true)
+		makeHalf(textB, cbB, false)
+	end
+
+	local function addInfo(page, text, initial, infoText)
+		local row = makeRow(page, 40)
+		rowLabel(row, text, -140, infoText)
+		local v = new("TextLabel", { Text = initial or "-", Font = F.Bold, TextSize = 12, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.42, 0, 0, 0), Size = UDim2.new(0.58, -14, 1, 0) }, row)
+		return function(t, color) v.Text = t v.TextColor3 = color or C.Text end
+	end
+
+	local function addStatCards(page, a, b)
+		local holder = new("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1, LayoutOrder = ord(page) }, page)
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, holder)
+		local setters = {}
+		for i, name in ipairs({ a, b }) do
+			local card = new("Frame", { Size = UDim2.new(0.5, -4, 1, 0), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, holder)
+			corner(card, 11)
+			local grad = new("UIGradient", { Color = ColorSequence.new(C.Accent:Lerp(BLACK, 0.25), C.Accent:Lerp(BLACK, 0.65)), Rotation = 25 }, card)
+			onAccent(function() grad.Color = ColorSequence.new(C.Accent:Lerp(BLACK, 0.25), C.Accent:Lerp(BLACK, 0.65)) end)
+			new("TextLabel", { Text = name, Font = F.Med, TextSize = 13, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0.5, 0, 1, 0) }, card)
+			local v = new("TextLabel", { Text = "-", Font = F.Bold, TextSize = 14, TextColor3 = C.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.4, 0, 0, 0), Size = UDim2.new(0.6, -14, 1, 0) }, card)
+			setters[i] = function(t) v.Text = t end
+		end
+		return setters[1], setters[2]
+	end
+
+	local function addTextBox(page, height, initial)
+		local row = makeRow(page, height)
+		local lbl = new("TextLabel", { Text = initial or "", Font = F.Reg, TextSize = 11, TextColor3 = C.Sub, BackgroundTransparency = 1, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromOffset(14, 10), Size = UDim2.new(1, -28, 1, -20) }, row)
+		return function(t) lbl.Text = t end
+	end
+
+	local function addAccentRow(page, text, key, infoText)
+		local row = makeRow(page, 46)
+		rowLabel(row, text, -190, infoText)
+		local holder = new("Frame", { Size = UDim2.fromOffset(180, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), BackgroundTransparency = 1 }, row)
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Center }, holder)
+		local rings = {}
+		for i, name in ipairs(ACCENT_ORDER) do
+			local d = new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(22, 22), BackgroundColor3 = ACCENTS[name], LayoutOrder = i }, holder)
+			corner(d, 11)
+			local st = stroke(d, C.Text, 2)
+			st.Transparency = 1
+			rings[name] = st
+			d.MouseButton1Click:Connect(function() setSetting(key, name) end)
+		end
+		local function visual(v) for n, st in pairs(rings) do st.Transparency = (n == v) and 0 or 1 end end
+		bind(key, visual)
+		visual(S[key])
+	end
+
+	local unloadHub = nil
+
+	-- Sidebar Navigation
+	addSideGroup("MAIN")
+	local home = newPage("Home", "home")
+	local parryTab = newPage("Detection", "detection")
+	local clashTab = newPage("Clash", "clash")
+	local aiTab = newPage("AI Play", "ai")
+
+	addSideGroup("VISUALS")
+	local skyboxTab = newPage("Skybox", "skybox")
+
+	addSideGroup("SYSTEM")
+	local bindsTab = newPage("Binds", "binds")
+	local settingsPage = newPage("Settings", "settings")
+
+	-- Home Tab
+	addSection(home, "Quick Telemetry", "Live FPS, Ping, online players, and session timer.")
+	local setFps, setPing = addStatCards(home, "FPS", "Ping")
+	local setPlayers, setSession = addStatCards(home, "Players", "Session")
+
+	addSection(home, "Core Controls", "Toggle Auto Parry, Clash Mode, AI Play, or tune settings.")
+	addToggle(home, "Auto Parry", "AutoParryEnabled", "Standard adaptive parry for regular incoming balls.")
+	addToggle(home, "Clash Mode", "ClashEnabled", "High-pressure smart timing clash engine against opponents.")
+	addToggle(home, "AI Play", "AiPlayEnabled", "Autonomous movement, jumping, edge safety, and parrying.")
+	addToggle(home, "Only Parry When Targeted", "OnlyWhenTargeted", "Ignores incoming balls aimed at other players.")
+	addButton(home, "Auto-Tune Parry Settings", autoTuneParrySettings, true, "Calibrates parry timing, distance, cooldown, and scaling for your ping & FPS.")
+	addButton(home, "FPS & Delay Boost (3s)", function() runFpsDelayBoost(win) end, false, "Optimizes visuals and displays live FPS.")
+	addButton(home, "Disable All Systems", function()
+		setSetting("AutoParryEnabled", false)
+		setSetting("ClashEnabled", false)
+		setSetting("CatchZoneEnabled", false)
+		setSetting("AiPlayEnabled", false)
+		setSetting("CurveAimEnabled", false)
+		setSetting("RainbowTrail", false)
+		setSetting("StabEnabled", false)
+		setSetting("ShakeTest", false)
+	end, false, "Turns off all active modules immediately.")
+
+	addSection(home, "Clash & Ball Monitor")
+	local setBallTarget = addInfo(home, "Ball Target", nil)
+	local setBallDist = addInfo(home, "Ball Distance & Speed", nil)
+	local setClashMonitor = addInfo(home, "Clash State", "IDLE | 0 spd", C.Sub)
+
+	addSection(home, "Event Log")
+	logSetter = addTextBox(home, 100, "No events yet")
+
+	-- Detection Tab
+	addSection(parryTab, "Auto Parry", "Standard parry engine with cycle tracking.")
+	addToggle(parryTab, "Auto Parry", "AutoParryEnabled", "Triggers adaptive parry when ball enters reaction window.")
+	addToggle(parryTab, "Only Parry When Targeted", "OnlyWhenTargeted", "Only triggers when ball targets your character.")
+	addSlider(parryTab, "Parry Speed Scaling", "ParryPowerMultiplier", 1.0, 4.0, 0.1, "%.1fx", "Scales reaction lead with ball velocity.")
+	addSegment(parryTab, "Parry Mode", "ParryMode", { "Smart", "Aggressive" }, 170, "Smart balances timing; Aggressive triggers earlier.")
+	addSlider(parryTab, "Parry Base Distance", "ParryDistance", 8, 55, 1, "%d studs", "Base parry distance threshold.")
+	addSlider(parryTab, "Reaction Lead", "ParryTiming", 0.05, 0.55, 0.01, "%.2f s", "Time-to-impact lead in seconds.")
+	addSlider(parryTab, "Smart Cooldown", "ParryCooldown", 0.10, 0.50, 0.02, "%.2f s", "Minimum interval between distinct parry cycles.")
+	addButton(parryTab, "Auto-Tune Parry Settings", autoTuneParrySettings, true, "Auto-adjusts parameters using live Ping & FPS.")
+
+	addSection(parryTab, "Catch Zone Parry", "Lightweight mathematical zone checks.")
+	addToggle(parryTab, "Enable Catch Zone", "CatchZoneEnabled", "Intercepts balls entering your catch radius.")
+	addSegment(parryTab, "Catch Mode", "CatchZoneMode", { "Auto", "Boxes" }, 165, "Auto adapts to speed; Boxes uses fixed radial zones.")
+	addSlider(parryTab, "Catch Zone Radius", "CatchZoneRadius", 10, 48, 1, "%d studs", "Catch radius around your root part.")
+
+	addSection(parryTab, "Curve Aim", "Curved deflection steering on ball impact.")
+	addToggle(parryTab, "Curve Aim", "CurveAimEnabled", "Applies curved deflection steering during strikes.")
+	addSegment(parryTab, "Curve Style", "CurveStyle", { "Straight", "Left", "Right" }, 180, "Select curve direction.")
+	addSlider(parryTab, "Curve Strength", "CurveStrength", 10, 100, 5, "%d%%", "Curve intensity.")
+
+	addSection(parryTab, "Skins", "Persistent real item & avatar cloning.")
+	addToggle(parryTab, "Headless", "SkinHeadless", "Applies Headless asset (15093053680 / Bundle 201).")
+	addToggle(parryTab, "Korblox", "SkinKorblox", "Applies Korblox Deathspeaker Right Leg (139607718).")
+	addToggle(parryTab, "Fiery Horns", "SkinFieryHorns", "Equips Fiery Horns of the Netherworld (215718515).")
+	addToggle(parryTab, "Frozen Horns", "SkinFrozenHorns", "Equips Frozen Horns of the Frigid Planes (74891470).")
+	addToggle(parryTab, "Domino Crown", "SkinDominoCrown", "Equips Domino Crown (1031429).")
+	addChangeSkinByUsernameBox(parryTab)
+
+	-- Clash Tab (Strong, fast smart timing against opponents)
+	addSection(clashTab, "Clash Mode", "Strong smart timing & opponent clash sync for intense exchanges.")
+	local setClashLiveStatus = addInfo(clashTab, "Clash State & Ball Speed", "IDLE | 0 spd", C.Sub)
+	addToggle(clashTab, "Enable Clash Mode", "ClashEnabled", "Activates high-pressure smart timing clash mode.")
+	addSegment(clashTab, "Clash Style", "ClashStyle", { "PowerClash", "Counter", "Precision" }, 205, "PowerClash maximizes clash pressure; Counter punishes fast returns; Precision locks tight arrival.")
+	addSlider(clashTab, "Response Speed", "ClashResponseSpeed", 20, 100, 5, "%d%%", "Timing precision & pressure speed.")
+	addSlider(clashTab, "Clash Range", "ClashDetectionRange", 18, 70, 1, "%d studs", "Range for active clash tracking.")
+	addToggle(clashTab, "Only When Targeted", "ClashOnlyTargeted", "Prioritizes balls aimed at you during a clash.")
+	addKeybind(clashTab, "Clash Mode Keybind", "KeyClash", "Toggles Clash Mode.")
+
+	-- AI Play Tab
+	addSection(aiTab, "AI Play", "Real movement, jumping, edge safety, and parrying across map & lobby.")
+	addToggle(aiTab, "Enable AI Play", "AiPlayEnabled", "Moves, jumps, and plays across the map and lobby.")
+	addToggle(aiTab, "Auto Sprint & Strafe", "AiAutoSprint", "Strafes and patrols smoothly.")
+	addToggle(aiTab, "Smart Auto Jump", "AiAutoJump", "Jumps over obstacles, edges, and close threats.")
+	addToggle(aiTab, "AI Auto Parry", "AiAutoParry", "Parries incoming balls while AI Play is active.")
+	addToggle(aiTab, "Anti-AFK Patrol", "AiAntiAfkMove", "Keeps real movement active in lobby or when idle.")
+
+	-- Skybox Tab (Buttons only, true Skybox replacement without altering map colors)
+	addSection(skyboxTab, "Skybox", "Replaces the Sky object directly without altering map colors.")
+	local setActiveSkyLbl = addInfo(skyboxTab, "Current Sky", "Original", C.Sub)
+	addButton(skyboxTab, "Restore Original Sky", function()
+		restoreOriginalSkybox()
+		setActiveSkyLbl("Original", C.Sub)
+	end, false, "Restores the original sky.")
+
+	for _, preset in ipairs(SKY_PRESETS) do
+		addButton(skyboxTab, preset.name, function()
+			applySkyboxPreset(preset)
+			setActiveSkyLbl(preset.name, C.Green)
+		end, false, "Applies " .. preset.name .. " skybox.")
+	end
+
+	-- Binds Tab
+	addSection(bindsTab, "Keyboard Keybinds", "Click any bind button to assign a key.")
+	addKeybind(bindsTab, "Toggle Clash Mode", "KeyClash", "Toggle Clash Mode.")
+	addKeybind(bindsTab, "Toggle Auto Parry", "KeyAutoParry", "Toggle Auto Parry.")
+	addKeybind(bindsTab, "Toggle Catch Zone", "KeyCatchZone", "Toggle Catch Zone.")
+	addKeybind(bindsTab, "Toggle AI Play", "KeyAiPlay", "Toggle AI Play.")
+	addKeybind(bindsTab, "Toggle Curve Aim", "KeyCurveAim", "Toggle Curve Aim.")
+	addKeybind(bindsTab, "Toggle Rainbow Trail", "KeyTrail", "Toggle Rainbow Trail.")
+	addKeybind(bindsTab, "Toggle Camera Stabilizer", "KeyStab", "Toggle Camera Stabilizer.")
+	addKeybind(bindsTab, "Toggle Shake Test", "KeyShake", "Toggle Shake Test.")
+	addKeybind(bindsTab, "Run FPS Boost", "KeyFpsBoost", "Run 3s FPS Boost.")
+	addKeybind(bindsTab, "Disable All Systems", "KeyDisableAll", "Turn off all modules.")
+	addKeybind(bindsTab, "Show / Hide Hub UI", "UIKey", "Show or hide window.")
+
+	-- Settings Tab
+	addSection(settingsPage, "Safety & Pacing")
+	addToggle(settingsPage, "Stealth BAC Guard", "StealthBacGuard", "Keeps input pacing safe and prevents harsh camera snaps.")
+	addToggle(settingsPage, "Humanized Timing", "HumanizeDelay", "Adds subtle natural timing variation.")
+
+	addSection(settingsPage, "Trail & Camera")
+	addToggle(settingsPage, "Rainbow Trail", "RainbowTrail", "Trail behind character while moving.")
+	addSegment(settingsPage, "Trail Color", "TrailMode", { "Rainbow", "BladePink", "SkyCyan", "Violet", "Emerald" }, 205, "Trail color mode.")
+	addSlider(settingsPage, "Trail Speed", "TrailSpeed", 1, 30, 1, "%dx", "Color cycle speed.")
+	addToggle(settingsPage, "Camera Stabilizer", "StabEnabled", "Smooths idle camera sway.")
+	addSlider(settingsPage, "Stability Strength", "StabStrength", 0, 100, 1, "%d%%", "Stabilization strength.")
+	addToggle(settingsPage, "Shake Test", "ShakeTest", "Mild camera shake test.")
+	addSlider(settingsPage, "Shake Amount", "ShakeAmount", 0.1, 1.0, 0.05, "%.2f °", "Test shake amount.")
+
+	addSection(settingsPage, "Graphics & FPS")
+	addButton(settingsPage, "Run FPS & Delay Boost (3s)", function() runFpsDelayBoost(win) end, true, "Optimizes graphics and shows FPS.")
+	addSlider(settingsPage, "Camera FOV", "CamFov", 40, 120, 1, "%d °", "Field of view.")
+	addSlider(settingsPage, "Graphics Level", "Quality", 0, 21, 1, function(v) return v == 0 and "Auto" or ("Level " .. v) end, "Rendering quality.")
+	addToggle(settingsPage, "Global Shadows", "Shadows", "Toggle shadows.")
+
+	addSection(settingsPage, "Theme & Config")
+	addDualButtons(settingsPage, "SAVE Config", saveConfig, "LOAD Config", loadConfig)
+	addAccentRow(settingsPage, "Accent Theme", "Accent", "Change interface accent color.")
+	addSlider(settingsPage, "UI Scale", "UIScale", 70, 130, 5, "%d%%", "Window scale.")
+	addSlider(settingsPage, "UI Opacity", "UIOpacity", 40, 100, 5, "%d%%", "Window opacity.")
+	addToggle(settingsPage, "Notifications", "Notifications", "Show toast alerts.")
+	addButton(settingsPage, "Reset All Settings", function()
+		for k, v in pairs(DEFAULTS) do setSetting(k, v) end
+		activeClonedUser = nil
+		restoreOriginalSkybox()
+		notify("Settings reset to defaults", true)
+	end, false, "Reset all settings.")
+	addButton(settingsPage, "Unload Hub", function() if unloadHub then unloadHub() end end, false, "Clean up and close hub.")
+
+	addSection(settingsPage, "Credits & Ownership")
+	local creditsRow = makeRow(settingsPage, 248)
+	creditsRow.BackgroundTransparency = 0.42
+	new("TextLabel", {
+		Text = [[CREDITS & OWNERSHIP
+
+*Created by: RustTeam
+*Developed by: NRD (Solo Developer)
+
+*Discord: _a3.
+*Developer Account: NRD
+
+© 2026 RustTeam & NRD. All Rights Reserved.
+All rights and ownership belong to RustTeam and the developer.
+
+---
+
+ الحقوق والملكية
+
+تم إنشاء السكربت بالكامل بواسطة: RustTeam
+تم تطويره بواسطة مطور واحد: NRD
+
+ديسكورد:_a3.
+حساب المطور
+
+© 2026 RustTeam & NRD
+جميع الحقوق والملكية محفوظة لـ RustTeam والمطور.]],
+		Font = F.Reg,
+		TextSize = 10,
+		TextColor3 = C.Credit,
+		BackgroundTransparency = 1,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Position = UDim2.fromOffset(12, 8),
+		Size = UDim2.new(1, -24, 1, -16),
+	}, creditsRow)
+
+	applyAccent(S.Accent)
+	showTab("Home")
+
+	local dragging, dragStart, startPos = false, nil, nil
+	header.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true dragStart = i.Position startPos = win.Position
+		end
+	end)
+	connect(UserInputService.InputChanged, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - dragStart
+			win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	connect(UserInputService.InputEnded, function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
+	end)
+
+	-- Ball Detection & Targeting
+	local cachedBall, lastBallScan = nil, 0
+	local function scoreBallCandidate(p, rootPos)
+		if not (p and p:IsA("BasePart") and p.Parent) then return nil end
+		local n, pn = string.lower(p.Name), string.lower(p.Parent.Name)
+		local isBall = (n == "ball" or pn == "balls" or string.find(n, "ball", 1, true) ~= nil)
+		if not isBall then return nil end
+		if string.find(n, "hitbox", 1, true) or string.find(n, "trail", 1, true) or string.find(n, "oh_", 1, true) then return nil end
+		local d = rootPos and (p.Position - rootPos).Magnitude or 0
+		local vel = p.AssemblyLinearVelocity.Magnitude
+		return d - (vel * 0.14)
+	end
+
+	local function findActiveBall(rootPos)
+		local now = os.clock()
+		if cachedBall and cachedBall.Parent and (now - lastBallScan) < 0.06 then
+			return cachedBall
+		end
+		lastBallScan = now
+		local bestBall, bestScore = nil, math.huge
+		local ballsFolder = workspace:FindFirstChild("Balls")
+		if ballsFolder then
+			for _, child in ipairs(ballsFolder:GetChildren()) do
+				if child:IsA("BasePart") then
+					local s = scoreBallCandidate(child, rootPos)
+					if s and s < bestScore then bestScore = s bestBall = child end
+				elseif child:IsA("Model") and child.PrimaryPart then
+					local s = scoreBallCandidate(child.PrimaryPart, rootPos)
+					if s and s < bestScore then bestScore = s bestBall = child.PrimaryPart end
+				end
+			end
+		end
+		if not bestBall then
+			local fallback = workspace:FindFirstChild("Ball", true)
+			if fallback and fallback:IsA("BasePart") then bestBall = fallback end
+		end
+		cachedBall = bestBall
+		return bestBall
+	end
+
+	local function isBallTargetingMe(ball)
+		if not ball then return false, "No ball" end
+		local hl = ball:FindFirstChildWhichIsA("Highlight")
+		if hl and hl.FillColor then
+			local c = hl.FillColor
+			if c.R > 0.72 and c.G < 0.36 then return true, LocalPlayer.DisplayName .. " (Targeted)" end
+		end
+		for _, attrName in ipairs({ "target", "Target", "currentTarget", "CurrentTarget", "lockedPlayer", "LockedPlayer" }) do
+			local val = ball:GetAttribute(attrName)
+			if type(val) == "string" and val ~= "" then
+				local low = string.lower(val)
+				if low == string.lower(LocalPlayer.Name) or low == string.lower(LocalPlayer.DisplayName) then
+					return true, LocalPlayer.DisplayName .. " (Targeted)"
+				else
+					return false, val
+				end
+			elseif typeof(val) == "Instance" and val:IsA("Player") then
+				if val == LocalPlayer then return true, LocalPlayer.DisplayName .. " (Targeted)" else return false, val.Name end
+			end
+		end
+		local objVal = ball:FindFirstChild("Target") or ball:FindFirstChild("target")
+		if objVal and objVal:IsA("ObjectValue") and objVal.Value then
+			if objVal.Value == LocalPlayer or objVal.Value == LocalPlayer.Character then
+				return true, LocalPlayer.DisplayName .. " (Targeted)"
+			elseif typeof(objVal.Value) == "Instance" then
+				return false, objVal.Value.Name
+			end
+		end
+		return false, "Other Player"
+	end
+
+	-- Curve Aim steering helper on strike
+	local function applyCurveAimSteer(rootPos, targetPos)
+		if not (S.CurveAimEnabled and hasAccess() and Camera) then return end
+		if S.CurveStyle == "Straight" then return end
+		local flatToTarget = Vector3.new(targetPos.X - rootPos.X, 0, targetPos.Z - rootPos.Z)
+		if flatToTarget.Magnitude < 0.5 then return end
+		local dir = flatToTarget.Unit
+		local sideSign = (S.CurveStyle == "Left") and -1 or 1
+		local strengthRatio = math.clamp(S.CurveStrength / 100, 0.1, 1.0)
+		local yawOffset = math.rad(26 * strengthRatio * sideSign)
+		local curvedDir = (CFrame.Angles(0, yawOffset, 0) * dir)
+		local lookFrom = Camera.CFrame.Position
+		local aimPoint = rootPos + curvedDir * 24 + Vector3.new(0, 2, 0)
+		local desiredCF = CFrame.lookAt(lookFrom, aimPoint)
+		Camera.CFrame = Camera.CFrame:Lerp(desiredCF, math.clamp(0.28 + strengthRatio * 0.35, 0.25, 0.65))
+	end
+
+	-- Shared Non-Blocking Input Dispatcher
+	local inputInFlight = false
+	local lastAnyInputClock = 0
+	local function dispatchParryInput(minGapSec, rootPos, ballPos)
+		local now = os.clock()
+		if inputInFlight or (now - lastAnyInputClock) < (minGapSec or 0.028) then
+			return false, "THROTTLED"
+		end
+		inputInFlight = true
+		lastAnyInputClock = now
+		if rootPos and ballPos and S.CurveAimEnabled then
+			pcall(applyCurveAimSteer, rootPos, ballPos)
+		end
+		local ok = false
+		if VirtualInputManager then
+			ok = pcall(function()
+				VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+				VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+			end)
+		end
+		if not ok and type(mouse1click) == "function" then
+			ok = pcall(mouse1click)
+		end
+		inputInFlight = false
+		return ok, ok and "SUCCESS" or "FAILED"
+	end
+
+	-- High-Pressure Smart Timing & Opponent Clash Sync Engine
+	local ClashEngine = {
+		state = "IDLE",
+		lastOutcome = "READY",
+		cycleHitCount = 0,
+		lastHitClock = 0,
+		lastBallPos = nil,
+		lastSampleClock = 0,
+		lastOpponentPos = nil,
+		lastBallSpeed = 0,
+		monitorText = "IDLE | 0 spd",
+		monitorColor = C.Sub,
+	}
+	local lastLogClock = 0
+
+	local function resetClashCycle()
+		ClashEngine.cycleHitCount = 0
+		ClashEngine.lastBallPos = nil
+		ClashEngine.lastSampleClock = 0
+		ClashEngine.lastOpponentPos = nil
+	end
+
+	local function findClosestOpponentPos(rootPos)
+		local closestPos, closestDist = nil, math.huge
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character then
+				local oRoot = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Torso")
+				local oHum = plr.Character:FindFirstChildOfClass("Humanoid")
+				if oRoot and oHum and oHum.Health > 0 then
+					local d = (oRoot.Position - rootPos).Magnitude
+					if d < closestDist then
+						closestDist = d
+						closestPos = oRoot.Position
+					end
+				end
+			end
+		end
+		return closestPos, closestDist
+	end
+
+	local function updateClashMode()
+		local now = os.clock()
+		if not (S.ClashEnabled and hasAccess()) then
+			ClashEngine.state = "IDLE"
+			ClashEngine.monitorText = "IDLE | 0 spd"
+			ClashEngine.monitorColor = C.Sub
+			return
+		end
+
+		local root = getLocalRoot()
+		if not root then
+			resetClashCycle()
+			ClashEngine.state = "WAITING"
+			ClashEngine.monitorText = "WAITING | 0 spd"
+			ClashEngine.monitorColor = C.Sub
+			return
+		end
+
+		local ball = findActiveBall(root.Position)
+		if not ball then
+			resetClashCycle()
+			ClashEngine.state = "IDLE"
+			ClashEngine.lastBallSpeed = 0
+			ClashEngine.monitorText = "IDLE | 0 spd"
+			ClashEngine.monitorColor = C.Sub
+			return
+		end
+
+		local ballPos = ball.Position
+		local vel = ball.AssemblyLinearVelocity
+		local speed = vel.Magnitude
+		if speed < 2 and ClashEngine.lastBallPos and ClashEngine.lastSampleClock > 0 then
+			local dtSample = now - ClashEngine.lastSampleClock
+			if dtSample > 0.008 and dtSample < 0.25 then
+				speed = (ballPos - ClashEngine.lastBallPos).Magnitude / dtSample
+			end
+		end
+		ClashEngine.lastBallPos = ballPos
+		ClashEngine.lastSampleClock = now
+		ClashEngine.lastBallSpeed = math.floor(speed + 0.5)
+
+		local toMe = root.Position - ballPos
+		local dist = toMe.Magnitude
+		local targetedMe = isBallTargetingMe(ball)
+		local approaching = (speed > 3 and toMe.Magnitude > 0.05 and toMe.Unit:Dot(vel.Unit) > 0.15)
+
+		local oppPos, oppDist = findClosestOpponentPos(root.Position)
+		local opponentTempo = 0
+		if oppPos and ClashEngine.lastOpponentPos then
+			opponentTempo = (oppPos - ClashEngine.lastOpponentPos).Magnitude
+		end
+		ClashEngine.lastOpponentPos = oppPos
+
+		local inClashZone = (dist <= S.ClashDetectionRange) and (oppDist <= 90 or ClashEngine.cycleHitCount > 0 or targetedMe)
+		local eligible = (not S.ClashOnlyTargeted) or targetedMe or (dist <= S.ClashDetectionRange * 0.55)
+
+		if not inClashZone or not approaching or not eligible then
+			if dist > S.ClashDetectionRange * 1.55 then
+				ClashEngine.cycleHitCount = 0
+			end
+			ClashEngine.state = "TRACKING"
+			ClashEngine.monitorText = string.format("TRACKING | %d spd", ClashEngine.lastBallSpeed)
+			ClashEngine.monitorColor = C.Sub
+			return
+		end
+
+		local pingSec = math.clamp((getPing() or 55) / 1000, 0.012, 0.22)
+		local respRatio = math.clamp(S.ClashResponseSpeed / 100, 0.25, 1.0)
+		local timeToImpact = (speed > 4) and (dist / speed) or 0.35
+
+		local styleLead = (S.ClashStyle == "Precision") and (0.125 + pingSec * 0.65)
+			or (S.ClashStyle == "Counter") and (0.185 + pingSec * 0.75)
+			or (0.165 + pingSec * 0.70)
+		local syncLead = styleLead * (1.18 - respRatio * 0.22) + math.clamp(opponentTempo * 0.02, 0, 0.06)
+
+		local minCycleGap = math.clamp(0.11 - (respRatio * 0.04) + (pingSec * 0.22), 0.065, 0.16)
+		if S.HumanizeDelay then
+			minCycleGap += 0.006
+		end
+
+		local strikeWindow = (timeToImpact <= syncLead) or (dist <= math.clamp(16 + speed * 0.11, 16, S.ClashDetectionRange * 0.68))
+		if not strikeWindow or (now - ClashEngine.lastHitClock) < minCycleGap then
+			ClashEngine.state = "TIMING_LOCK"
+			ClashEngine.monitorText = string.format("TIMING (%.2fs) | %d spd", math.max(0, timeToImpact), ClashEngine.lastBallSpeed)
+			ClashEngine.monitorColor = C.Amber
+			return
+		end
+
+		local ok, outcome = dispatchParryInput(minCycleGap * 0.85, root.Position, ballPos)
+		if ok then
+			ClashEngine.lastHitClock = now
+			ClashEngine.cycleHitCount += 1
+			ClashEngine.state = "CLASH_STRIKE"
+			ClashEngine.lastOutcome = "STRIKE #" .. tostring(ClashEngine.cycleHitCount)
+			if (now - lastLogClock) > 0.35 then
+				lastLogClock = now
+				pushLog(string.format("Clash %s (%.1fst | %d spd)", ClashEngine.lastOutcome, dist, ClashEngine.lastBallSpeed))
+			end
+		else
+			ClashEngine.lastOutcome = outcome
+		end
+		ClashEngine.monitorText = string.format("%s | %d spd", ClashEngine.lastOutcome, ClashEngine.lastBallSpeed)
+		ClashEngine.monitorColor = C.Green
+	end
+
+	-- Standard Auto Parry Engine
+	local ballCycleState = setmetatable({}, { __mode = "k" })
+	local lastParryClock = 0
+	local parryCount = 0
+
+	local function updateAutoParry()
+		if not hasAccess() then return end
+		if S.ClashEnabled and ClashEngine.state == "CLASH_STRIKE" then return end
+		local root = getLocalRoot()
+		if not root then return end
+		local ball = findActiveBall(root.Position)
+		if not ball then return end
+
+		local state = ballCycleState[ball]
+		if not state then
+			state = { parriedThisCycle = false, lastCycleTime = 0, lastVelDir = Vector3.zero }
+			ballCycleState[ball] = state
+		end
+
+		local targetedMe = isBallTargetingMe(ball)
+		local vel = ball.AssemblyLinearVelocity
+		local speed = vel.Magnitude
+		local toPlayer = root.Position - ball.Position
+		local dist = toPlayer.Magnitude
+		local incoming = (speed < 4) or (speed > 4 and toPlayer.Unit:Dot(vel.Unit) > 0.25)
+
+		if not targetedMe or not incoming then
+			state.parriedThisCycle = false
+		elseif speed > 5 and state.lastVelDir.Magnitude > 0.1 and vel.Unit:Dot(state.lastVelDir) < 0.45 then
+			state.parriedThisCycle = false
+		end
+
+		local pingSec = math.clamp((getPing() or 55) / 1000, 0.015, 0.28)
+		local modeMult = (S.ParryMode == "Aggressive") and 1.18 or 1.0
+		local speedBoostRatio = 1.0 + math.clamp((speed - 65) / 220, 0, 0.85) * ((S.ParryPowerMultiplier - 1.0) * 0.35 + 0.35)
+		local leadSeconds = (S.ParryTiming * modeMult * speedBoostRatio) + (pingSec * 0.65)
+		local timeToImpact = (speed > 2) and (dist / speed) or 999
+		local predictedDist = (speed > 6) and (speed * leadSeconds) or (S.ParryDistance * modeMult)
+		local effectiveDist = math.clamp(math.max(predictedDist, S.ParryDistance * 0.85), S.ParryDistance * 0.8, math.max(S.ParryDistance * 2.8, 90))
+		local shouldParryNow = (dist <= effectiveDist) or (speed > 15 and timeToImpact <= leadSeconds)
+
+		local zoneHit = false
+		if S.CatchZoneEnabled then
+			local zoneR = (S.CatchZoneMode == "Auto") and math.clamp(S.CatchZoneRadius + (speed * 0.12), 14, 52) or S.CatchZoneRadius
+			zoneHit = dist <= zoneR
+		end
+
+		local active = S.AutoParryEnabled or S.CatchZoneEnabled or (S.AiPlayEnabled and S.AiAutoParry)
+		if not active or not incoming then return end
+		if S.OnlyWhenTargeted and not targetedMe then return end
+		if not (zoneHit or shouldParryNow) then return end
+
+		local now = os.clock()
+		if state.parriedThisCycle and (now - state.lastCycleTime) < 0.65 then return end
+		local cd = math.max(0.12, S.ParryCooldown * (85 / math.max(speed, 45)))
+		if (now - lastParryClock) < cd then return end
+
+		local ok = dispatchParryInput(0.08, root.Position, ball.Position)
+		if ok then
+			lastParryClock = now
+			state.parriedThisCycle = true
+			state.lastCycleTime = now
+			if speed > 1 then state.lastVelDir = vel.Unit end
+			parryCount += 1
+			if (now - lastLogClock) > 0.2 then
+				lastLogClock = now
+				pushLog(string.format("Parry #%d (%.1f st | %.0f spd)", parryCount, dist, speed))
+			end
+		end
+	end
+
+	-- AI Play Engine (Real movement, jumping & edge safety in both Map and Lobby)
+	local lastJumpClock, strafeSign, lastStrafeFlip, patrolYaw = 0, 1, 0, 0
+	local aiRaycastParams = RaycastParams.new()
+	aiRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+
+	local function hasGroundAhead(rootPos, dir, char)
+		aiRaycastParams.FilterDescendantsInstances = char and { char } or {}
+		local flatDir = Vector3.new(dir.X, 0, dir.Z)
+		if flatDir.Magnitude < 0.05 then return true end
+		local probeOrigin = rootPos + (flatDir.Unit * 5.5) + Vector3.new(0, 2.5, 0)
+		return workspace:Raycast(probeOrigin, Vector3.new(0, -16, 0), aiRaycastParams) ~= nil
+	end
+
+	local function hasObstacleAhead(rootPos, dir, char)
+		aiRaycastParams.FilterDescendantsInstances = char and { char } or {}
+		local flatDir = Vector3.new(dir.X, 0, dir.Z)
+		if flatDir.Magnitude < 0.05 then return false end
+		local origin = rootPos + Vector3.new(0, -0.5, 0)
+		return workspace:Raycast(origin, flatDir.Unit * 4.2, aiRaycastParams) ~= nil
+	end
+
+	local function updateAiPlay()
+		if not (S.AiPlayEnabled and hasAccess()) then return end
+		local root, hum, char = getLocalRoot()
+		if not root or not hum then return end
+
+		local targetSpeed = S.AiAutoSprint and 22 or 16
+		if hum.WalkSpeed < targetSpeed then
+			pcall(function() hum.WalkSpeed = targetSpeed end)
+		end
+
+		local ball = findActiveBall(root.Position)
+		local now = os.clock()
+		if (now - lastStrafeFlip) > (S.HumanizeDelay and (0.95 + math.random() * 0.65) or 1.25) then
+			lastStrafeFlip = now
+			strafeSign = -strafeSign
+			patrolYaw += (math.random() * 1.4 - 0.7)
+		end
+
+		local moveDir = Vector3.zero
+		if ball then
+			local toBall = ball.Position - root.Position
+			local flatToBall = Vector3.new(toBall.X, 0, toBall.Z)
+			local dist = toBall.Magnitude
+			local targetedMe = isBallTargetingMe(ball)
+			if flatToBall.Magnitude > 0.2 then
+				local forward = flatToBall.Unit
+				local right = Vector3.new(-forward.Z, 0, forward.X) * strafeSign
+				if targetedMe and dist < 34 then
+					moveDir = (right * 0.82 - forward * 0.18).Unit
+				elseif dist > 42 then
+					moveDir = (forward * 0.65 + right * 0.35).Unit
+				else
+					moveDir = (right * 0.85 + forward * 0.15).Unit
+				end
+			end
+			if S.AiAutoJump and targetedMe and dist < 22 and (now - lastJumpClock) > 0.85 then
+				lastJumpClock = now
+				hum.Jump = true
+				pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+			end
+		elseif S.AiAntiAfkMove then
+			local angle = now * 0.85 + patrolYaw
+			moveDir = Vector3.new(math.cos(angle), 0, math.sin(angle)).Unit
+		end
+
+		if moveDir.Magnitude > 0.05 then
+			if not hasGroundAhead(root.Position, moveDir, char) then
+				moveDir = Vector3.new(-moveDir.X, 0, -moveDir.Z).Unit
+				if S.AiAutoJump and (now - lastJumpClock) > 0.8 then
+					lastJumpClock = now
+					hum.Jump = true
+					pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+				end
+			elseif hasObstacleAhead(root.Position, moveDir, char) then
+				if S.AiAutoJump and (now - lastJumpClock) > 0.75 then
+					lastJumpClock = now
+					hum.Jump = true
+					pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+				end
+				moveDir = Vector3.new(-moveDir.Z * strafeSign, 0, moveDir.X * strafeSign).Unit
+			end
+			hum:Move(moveDir, false)
+		end
+	end
+
+	-- Trail & Camera
+	local trailAtt0, trailAtt1, trailInst, trailAnchor = nil, nil, nil, nil
+	local lastTrailColorClock = 0
+	local function clearTrail()
+		pcall(function() if trailInst then trailInst:Destroy() end end)
+		pcall(function() if trailAtt0 then trailAtt0:Destroy() end end)
+		pcall(function() if trailAtt1 then trailAtt1:Destroy() end end)
+		pcall(function() if trailAnchor then trailAnchor:Destroy() end end)
+		trailInst, trailAtt0, trailAtt1, trailAnchor = nil, nil, nil, nil
+	end
+	local function ensureTrail(char)
+		local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+		if not root then return end
+		if trailAnchor and trailAnchor.Parent == root and trailInst and trailInst.Parent then return end
+		clearTrail()
+		trailAnchor = new("Part", { Name = "oh_trail_anchor", Size = Vector3.new(0.2, 0.2, 0.2), Transparency = 1, CanCollide = false, Massless = true, CFrame = root.CFrame }, root)
+		local weld = new("WeldConstraint", { Part0 = root, Part1 = trailAnchor }, trailAnchor)
+		weld.Part0 = root weld.Part1 = trailAnchor
+		trailAtt0 = new("Attachment", { Position = Vector3.new(0, -0.7, 0.25) }, trailAnchor)
+		trailAtt1 = new("Attachment", { Position = Vector3.new(0, 0.9, 0.25) }, trailAnchor)
+		trailInst = new("Trail", { Name = "oh_trail_fx", Attachment0 = trailAtt0, Attachment1 = trailAtt1, Lifetime = 0.65, MinLength = 0.08, FaceCamera = true, LightEmission = 0.6, Enabled = false }, trailAnchor)
+	end
+	local function updateRainbowTrail()
+		if not (S.RainbowTrail and hasAccess()) then if trailInst then trailInst.Enabled = false end return end
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not char or not hum or hum.Health <= 0 then if trailInst then trailInst.Enabled = false end return end
+		ensureTrail(char)
+		if not trailInst then return end
+		trailInst.Enabled = hum.MoveDirection.Magnitude > 0.05
+		local now = os.clock()
+		if (now - lastTrailColorClock) < 0.08 then return end
+		lastTrailColorClock = now
+		if S.TrailMode == "Rainbow" then
+			local baseHue = (now * (S.TrailSpeed * 0.08)) % 1
+			trailInst.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromHSV(baseHue, 0.95, 1)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromHSV((baseHue + 0.33) % 1, 0.95, 1)),
+				ColorSequenceKeypoint.new(1, Color3.fromHSV((baseHue + 0.68) % 1, 0.95, 1)),
+			})
+		else
+			local col = ACCENTS[S.TrailMode] or C.Accent
+			trailInst.Color = ColorSequence.new(col, col)
+		end
+	end
+
+	local lastCF = nil
+	local function shakeStep()
+		if not Camera or S.StealthBacGuard then return end
+		if S.ShakeTest and hasAccess() then
+			local a = math.rad(math.clamp(S.ShakeAmount, 0.05, 0.4))
+			Camera.CFrame = Camera.CFrame * CFrame.Angles((math.random() * 2 - 1) * a, (math.random() * 2 - 1) * a, 0)
+		end
+	end
+	local function stabilityStep()
+		if not Camera or S.StealthBacGuard then lastCF = Camera and Camera.CFrame return end
+		if (not S.StabEnabled) or (not hasAccess()) then lastCF = Camera and Camera.CFrame return end
+		local cur = Camera.CFrame
+		local md = UserInputService:GetMouseDelta()
+		if lastCF and md.Magnitude < 0.5 then
+			local blend = (S.StabStrength / 100) * 0.65
+			Camera.CFrame = CFrame.new(cur.Position) * cur.Rotation:Lerp(lastCF.Rotation, blend)
+		end
+		lastCF = Camera.CFrame
+	end
+
+	pcall(function() RunService:UnbindFromRenderStep("Rust_Shake") end)
+	pcall(function() RunService:UnbindFromRenderStep("Rust_Stability") end)
+	local camPrio = Enum.RenderPriority.Camera.Value
+	RunService:BindToRenderStep("Rust_Shake", camPrio + 1, safe("shake", shakeStep))
+	RunService:BindToRenderStep("Rust_Stability", camPrio + 2, safe("stability", stabilityStep))
+
+	connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function() if workspace.CurrentCamera then Camera = workspace.CurrentCamera end end)
+	connect(LocalPlayer.CharacterAdded, function()
+		cachedBall = nil
+		resetClashCycle()
+		table.clear(origPartState)
+		table.clear(origScaleState)
+		insertedItemsFolder = nil
+		task.defer(function() applySelectedSkins(true) end)
+	end)
+	if LocalPlayer.Character then task.defer(function() applySelectedSkins(true) end) end
+
+	connect(UserInputService.InputBegan, function(input, gpe)
+		local name = (input.UserInputType == Enum.UserInputType.Keyboard) and input.KeyCode.Name or nil
+		if not name then return end
+		if rebinding then
+			local k = rebinding rebinding = nil
+			if name ~= "Escape" then setSetting(k, name) notify("Keybind set to " .. name, true) else setSetting(k, S[k]) end
+			return
+		end
+		if gpe then return end
+		if name == S.UIKey then win.Visible = not win.Visible
+		elseif name == S.KeyClash then
+			requestSet("ClashEnabled", not S.ClashEnabled)
+			notify("Clash Mode: " .. (S.ClashEnabled and "ON" or "OFF"), true)
+		elseif name == S.KeyAutoParry then
+			requestSet("AutoParryEnabled", not S.AutoParryEnabled)
+			notify("Auto Parry: " .. (S.AutoParryEnabled and "ON" or "OFF"), true)
+		elseif name == S.KeyCatchZone then
+			requestSet("CatchZoneEnabled", not S.CatchZoneEnabled)
+			notify("Catch Zone: " .. (S.CatchZoneEnabled and "ON" or "OFF"), true)
+		elseif name == S.KeyAiPlay then
+			requestSet("AiPlayEnabled", not S.AiPlayEnabled)
+			notify("AI Play: " .. (S.AiPlayEnabled and "ON" or "OFF"), true)
+		elseif name == S.KeyCurveAim then
+			requestSet("CurveAimEnabled", not S.CurveAimEnabled)
+			notify("Curve Aim: " .. (S.CurveAimEnabled and "ON" or "OFF"), true)
+		elseif name == S.KeyTrail then
+			requestSet("RainbowTrail", not S.RainbowTrail)
+			notify("Rainbow Trail: " .. (S.RainbowTrail and "ON" or "OFF"), true)
+		elseif name == S.KeyStab then
+			requestSet("StabEnabled", not S.StabEnabled)
+			notify("Camera Stabilizer: " .. (S.StabEnabled and "ON" or "OFF"), true)
+		elseif name == S.KeyShake then
+			requestSet("ShakeTest", not S.ShakeTest)
+			notify("Shake Test: " .. (S.ShakeTest and "ON" or "OFF"), true)
+		elseif name == S.KeyFpsBoost then
+			runFpsDelayBoost(win)
+		elseif name == S.KeyDisableAll then
+			setSetting("AutoParryEnabled", false)
+			setSetting("ClashEnabled", false)
+			setSetting("CatchZoneEnabled", false)
+			setSetting("AiPlayEnabled", false)
+			setSetting("CurveAimEnabled", false)
+			setSetting("RainbowTrail", false)
+			setSetting("StabEnabled", false)
+			setSetting("ShakeTest", false)
+			notify("All systems disabled", true)
+		end
+	end)
+
+	local t0, fps, accStats, spinPhase = os.clock(), 60, 0, 0
+	connect(RunService.Heartbeat, safe("live", function(dt)
+		if activeTooltipTarget and tooltipLabel.Visible then
+			local m = UserInputService:GetMouseLocation()
+			tooltipLabel.Position = UDim2.fromOffset(m.X + 14, m.Y + 14)
+		end
+
+		spinPhase = (spinPhase + dt) % 2.0
+		local spinWindow = 0.55
+		local spinAngle = 0
+		if spinPhase < spinWindow then
+			local p = spinPhase / spinWindow
+			local eased = 1 - ((1 - p) ^ 3)
+			spinAngle = eased * 360
+		end
+		local gleamProgress = ((spinPhase / 2.0) * 1.8) - 0.4
+		for _, item in ipairs(animatedEmblems) do
+			if item.holder and item.holder.Parent then
+				item.holder.Rotation = spinAngle
+			end
+			if item.gleam and item.gleam.Parent then
+				item.gleam.Position = UDim2.new(gleamProgress, 0, 0.5, 0)
+			end
+		end
+
+		local now = os.clock()
+		if (now - lastSkinGuardClock) > 0.45 then
+			lastSkinGuardClock = now
+			pcall(function() applySelectedSkins(false) end)
+			pcall(syncSkyToCurrentSelection)
+		end
+
+		pcall(updateClashMode)
+		pcall(updateAutoParry)
+		pcall(updateAiPlay)
+		pcall(updateRainbowTrail)
+
+		fps = fps + ((1 / math.max(dt, 1e-4)) - fps) * 0.1
+		accStats += dt
+		if accStats < 0.35 then return end
+		accStats = 0
+
+		setFps(tostring(math.floor(fps + 0.5)))
+		local ping = getPing()
+		setPing(ping and (math.floor(ping + 0.5) .. " ms") or "n/a")
+		setPlayers(tostring(#Players:GetPlayers()))
+		local secs = math.floor(os.clock() - t0)
+		setSession(string.format("%02d:%02d", math.floor(secs / 60), secs % 60))
+
+		if hasAccess() then
+			statusDot.BackgroundColor3 = C.Green
+			statusText.Text = hasServerAttribute() and "Tester" or "Active"
+			statusText.TextColor3 = C.Text
+		else
+			statusDot.BackgroundColor3 = C.Red
+			statusText.Text = "No access"
+			statusText.TextColor3 = C.Sub
+		end
+
+		local root = getLocalRoot()
+		local ball = root and findActiveBall(root.Position) or findActiveBall(nil)
+		if ball then
+			local targetedMe, targetLabel = isBallTargetingMe(ball)
+			setBallTarget(targetLabel, targetedMe and C.Red or C.Sub)
+			local d = root and math.floor((ball.Position - root.Position).Magnitude + 0.5) or 0
+			local spd = math.floor(ball.AssemblyLinearVelocity.Magnitude + 0.5)
+			setBallDist(string.format("%d st  |  %d spd", d, spd))
+		else
+			setBallTarget("No ball", C.Sub)
+			setBallDist("-")
+		end
+
+		setClashMonitor(ClashEngine.monitorText, ClashEngine.monitorColor)
+		setClashLiveStatus(ClashEngine.monitorText, ClashEngine.monitorColor)
+	end))
+
+	unloadHub = function()
+		pcall(function() RunService:UnbindFromRenderStep("Rust_Shake") end)
+		pcall(function() RunService:UnbindFromRenderStep("Rust_Stability") end)
+		pcall(function() clearTrail() end)
+		pcall(function() clearInsertedAssets() restoreCharacterCosmetics(LocalPlayer.Character) end)
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+		pcall(function() if Camera then Camera.FieldOfView = DEFAULTS.CamFov end end)
+		pcall(function() restoreOriginalSkybox() end)
+		pcall(function() gui:Destroy() end)
+	end
+
+	pushLog("Rust v19.0 loaded")
+	notify("Rust loaded", true)
+end)
+
+if not okMain then
+	warn("[Rust Error]: " .. tostring(errMain))
+end
